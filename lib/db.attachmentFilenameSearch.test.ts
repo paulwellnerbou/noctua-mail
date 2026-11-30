@@ -131,6 +131,17 @@ describe("normalizeAttachmentFilenameKey", () => {
     expect(normalizeAttachmentFilenameKey("ÜBERSICHT ÑANDÚ.PDF")).toBe("ubersicht nandu.pdf");
   });
 
+  test("keeps marks that tell letters of other scripts apart", () => {
+    const voiced = "がくせい.pdf";
+    expect(voiced.normalize("NFD")).not.toBe(voiced.normalize("NFC"));
+    expect(normalizeAttachmentFilenameKey(voiced.normalize("NFD"))).toBe(
+      normalizeAttachmentFilenameKey(voiced.normalize("NFC"))
+    );
+    expect(normalizeAttachmentFilenameKey(voiced)).not.toBe(
+      normalizeAttachmentFilenameKey("かくせい.pdf")
+    );
+  });
+
   test("treats a missing filename as empty", () => {
     expect(normalizeAttachmentFilenameKey(null)).toBe("");
   });
