@@ -40,6 +40,7 @@ import {
   normalizeCalendarEventUids
 } from "../../calendarEventUids";
 import { isSameMailboxMessageCopy } from "../../messageCopies";
+import { normalizeAttachmentFilenameKey } from "../../attachmentFilenameKey";
 import { getAccountDb } from "../connection";
 import {
   pruneThreadTopicsWithoutMessages,
@@ -159,8 +160,8 @@ export async function upsertMessages(
           `DELETE FROM message_fts WHERE messageId IN (SELECT id FROM messages WHERE accountId = ?)`
         );
     const insertAttachment = db.prepare(
-      `INSERT OR REPLACE INTO attachments (id, messageId, filename, contentType, size, inline, cid, url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT OR REPLACE INTO attachments (id, messageId, filename, contentType, size, inline, cid, url, filenameKey)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     const insertCalendarEvent = db.prepare(
       `INSERT OR REPLACE INTO message_calendar_events (
@@ -577,7 +578,8 @@ export async function upsertMessages(
             att.size,
             att.inline ? 1 : 0,
             att.cid ?? null,
-            rewriteAttachmentUrl(att.url) ?? null
+            rewriteAttachmentUrl(att.url) ?? null,
+            normalizeAttachmentFilenameKey(att.filename)
           );
         });
       });
