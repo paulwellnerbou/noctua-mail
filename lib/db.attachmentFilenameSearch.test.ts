@@ -164,6 +164,14 @@ describe("attachment filename search", () => {
     await expectMatches(accountId, "REPORT.docx", ["plain"]);
   });
 
+  test("still finds a row whose key has not been written yet", async () => {
+    const accountId = await seedAccount();
+    await withAccountDb(accountId, (db) => {
+      db.exec(`UPDATE attachments SET filenameKey = NULL`);
+    });
+    await expectMatches(accountId, "REPORT.docx", ["plain"]);
+  });
+
   test("backfills the key on a database created before the column existed", async () => {
     const accountId = await seedAccount();
     await withAccountDb(accountId, (db) => {

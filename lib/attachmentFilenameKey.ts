@@ -1,4 +1,4 @@
-const COMBINING_DIACRITICS = /[̀-ͯ]/g;
+const COMBINING_DIACRITICS = /[\u0300-\u036f]/g;
 
 // SQLite's lower() and LIKE fold ASCII only and never normalise Unicode, so
 // stored filenames and search terms are both reduced to this form in JS.
