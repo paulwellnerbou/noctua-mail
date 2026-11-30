@@ -45,6 +45,7 @@ import {
 import { collectCalendarInviteMutationGroups } from "../../calendarInviteProcessing";
 import { deriveInviteDeckEventBounds } from "../../inviteDeckEventBounds";
 import { normalizeCalendarEventUidKeys } from "../../calendarEventUids";
+import { normalizeAttachmentFilenameKey } from "../../attachmentFilenameKey";
 import { getAttachmentContentBuffer } from "../../mail/syncMessageSanitizer";
 import { getMessageSource } from "../../storage";
 import { isTopicNoneSentinel } from "../../topics/searchSentinels";
@@ -676,7 +677,7 @@ function parseSearchInput(
   const includeAttachmentFilenames = shouldSearchAttachmentFilenames(fields);
   const ftsTokenQueries = buildScopedFtsTokenQueries(queryTokens, columns);
   const attachmentFilenameTerms = includeAttachmentFilenames
-    ? queryTokens.map((token) => token.toLowerCase())
+    ? queryTokens.map((token) => normalizeAttachmentFilenameKey(token))
     : [];
   return {
     ftsTokenQueries,
@@ -732,12 +733,15 @@ function applySearchQueryFilters(params: {
       }
       const attachmentTerm = attachmentFilenameTerms[index];
       if (attachmentTerm) {
+        // A build without filenameKey sharing this database writes rows with
+        // no key; they stay findable by their ASCII-lowered name until the
+        // next schema init backfills them.
         tokenParts.push(
           `EXISTS (
             SELECT 1
             FROM attachments a
             WHERE a.messageId = ${messageAlias}.id
-              AND lower(COALESCE(a.filename, '')) LIKE ?
+              AND COALESCE(a.filenameKey, lower(a.filename)) LIKE ?
           )`
         );
         params.args.push(`%${attachmentTerm}%`);

@@ -13,6 +13,7 @@ import {
   resolveCalendarParticipationFromPreview
 } from "../calendarParticipation";
 import { normalizeCalendarEventUidKey } from "../calendarEventUids";
+import { normalizeAttachmentFilenameKey } from "../attachmentFilenameKey";
 import { mapInviteRow } from "./rowParsers";
 
 // WeakMap trackers + string signatures used to gate idempotent runtime
@@ -227,6 +228,29 @@ export function ensureMessageCalendarEventRuntimeSchema(db: any) {
   }
   ensureMessageCalendarEventOptionalColumns(db);
   messageCalendarEventSchemaSignatureByDb.set(db, MESSAGE_CALENDAR_EVENT_SCHEMA_SIGNATURE);
+}
+
+function backfillAttachmentFilenameKeys(db: any) {
+  const rows = db
+    .prepare(`SELECT id, filename FROM attachments WHERE filenameKey IS NULL`)
+    .all() as Array<{ id: string; filename?: string | null }>;
+  if (rows.length === 0) return;
+  const updateStatement = db.prepare(`UPDATE attachments SET filenameKey = ? WHERE id = ?`);
+  const runUpdate = db.transaction((items: typeof rows) => {
+    items.forEach((row) => {
+      updateStatement.run(normalizeAttachmentFilenameKey(row.filename), row.id);
+    });
+  });
+  runUpdate(rows);
+}
+
+export function ensureAttachmentOptionalColumns(db: any) {
+  const attachmentColumns = getDbTableColumns(db, "attachments");
+  if (attachmentColumns.size === 0) return;
+  if (!attachmentColumns.has("filenameKey")) {
+    db.prepare(`ALTER TABLE attachments ADD COLUMN filenameKey TEXT`).run();
+  }
+  backfillAttachmentFilenameKeys(db);
 }
 
 export function ensureThreadOptionalColumns(db: any) {
@@ -764,6 +788,7 @@ export function initAccountSchema(db: any) {
       inline INTEGER NOT NULL,
       cid TEXT,
       url TEXT,
+      filenameKey TEXT,
       FOREIGN KEY(messageId) REFERENCES messages(id) ON DELETE CASCADE
     );
 
@@ -1155,6 +1180,7 @@ export function initAccountSchema(db: any) {
     CREATE INDEX IF NOT EXISTS idx_messages_account_folder_size
       ON messages(accountId, folderId, sizeBytes DESC);
   `);
+  ensureAttachmentOptionalColumns(db);
   ensureThreadOptionalColumns(db);
   ensureTopicOptionalColumns(db);
   ensureMessageCalendarEventOptionalColumns(db);
