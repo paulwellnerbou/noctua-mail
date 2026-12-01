@@ -185,14 +185,30 @@ describe("GET /api/accounts/[accountId]/messages/[messageId]/attachments/[attach
 
 describe("GET /api/accounts/[accountId]/messages/[messageId]/attachments/[attachmentId]?preview=1", () => {
   test("frames the attachment in a shell titled after the file", async () => {
-    const attachmentId = "att-preview-image-0";
+    const attachmentId = "att-preview-pdf-0";
     const { accountId, messageId } = await seedAttachments([
-      { id: attachmentId, filename: "qrcode.png", contentType: "image/png", size: 10, inline: false }
+      { id: attachmentId, filename: "report.pdf", contentType: "application/pdf", size: 10, inline: false }
     ]);
 
     const { path, html } = await fetchPreviewShell(accountId, messageId, attachmentId);
-    expect(html).toContain("<title>qrcode.png");
+    expect(html).toContain("<title>report.pdf");
     expect(html).toContain(`<iframe src="${path}"></iframe>`);
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("display:flex");
+  });
+
+  test("draws an image itself, capped to the window, instead of framing it", async () => {
+    const attachmentId = "att-preview-image-0";
+    const { accountId, messageId } = await seedAttachments([
+      { id: attachmentId, filename: 'qr "code".png', contentType: "IMAGE/PNG; name=qrcode.png", size: 10, inline: false }
+    ]);
+
+    const { path, html } = await fetchPreviewShell(accountId, messageId, attachmentId);
+    expect(html).toContain("<title>qr &quot;code&quot;.png");
+    expect(html).toContain(`<img data-src="${path}" alt="qr &quot;code&quot;.png">`);
+    expect(html).toContain("max-width:100%;max-height:100%");
+    expect(html).not.toContain("<iframe");
   });
 
   test("puts a light backdrop behind text attachments and a dark one behind the rest", async () => {
