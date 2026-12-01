@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { type AccountRouteParams, getAccountIdFromParams } from "@/app/api/_helpers/accountContext";
 import { getAttachmentMeta } from "@/lib/db";
@@ -18,6 +19,51 @@ type Params = AccountRouteParams & {
     attachmentId?: string;
   }>;
 };
+
+// Browsers shrink an image to the window and zoom it on click only when it is
+// the top-level document; framed, it stays at full size. The preview shell
+// therefore draws images itself. `margin:auto` rather than centring alignment
+// keeps an overflowing zoomed image scrollable to its top-left corner.
+const IMAGE_PREVIEW_STYLE = [
+  "body{display:flex}",
+  "img{position:absolute;inset:0;margin:auto;max-width:100%;max-height:100%}",
+  "img.zoomable{cursor:zoom-in}",
+  "img.full{position:static;flex:none;max-width:none;max-height:none;cursor:zoom-out}"
+].join("");
+
+const IMAGE_PREVIEW_SCRIPT = `(() => {
+const img = document.querySelector("img");
+const fits = () => img.naturalWidth <= innerWidth && img.naturalHeight <= innerHeight;
+const sync = () => img.classList.toggle("zoomable", !fits());
+img.addEventListener("load", sync);
+addEventListener("resize", sync);
+img.addEventListener("click", (event) => {
+  if (img.classList.contains("full")) {
+    img.classList.remove("full");
+  } else if (!fits()) {
+    const x = event.offsetX / img.clientWidth;
+    const y = event.offsetY / img.clientHeight;
+    img.classList.add("full");
+    // Keep the clicked spot under the pointer.
+    scrollTo(x * img.naturalWidth - event.clientX, y * img.naturalHeight - event.clientY);
+  }
+});
+// Which formats decode depends on the browser. One it cannot draw goes into
+// a frame instead, where the browser offers it as a download.
+img.addEventListener("error", () => {
+  const frame = document.createElement("iframe");
+  frame.src = img.src;
+  img.replaceWith(frame);
+});
+// Assigned last: a cached or instantly failing image must not fire before
+// its listeners exist.
+img.src = img.dataset.src;
+})();`;
+
+/** CSP source expression that allows exactly this inline style or script text. */
+function cspHashSource(text: string) {
+  return `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
+}
 
 export async function GET(request: Request, { params }: Params) {
   const session = requireSessionOr401(request);
@@ -46,25 +92,47 @@ export async function GET(request: Request, { params }: Params) {
   if (searchParams.get("preview") === "1") {
     const frameUrl = new URL(request.url);
     frameUrl.searchParams.delete("preview");
+    const src = escapeHtml(frameUrl.pathname + frameUrl.search);
+    const contentType = normalizeContentType(attachment.contentType);
     // The browser's built-in text viewer draws default black text on a
     // transparent canvas, so a text attachment needs a light backdrop behind
     // the frame; images and PDFs sit on the dark one.
-    const backdrop = normalizeContentType(attachment.contentType).startsWith("text/")
-      ? "#fff"
-      : "#1f1d1a";
+    const backdrop = contentType.startsWith("text/") ? "#fff" : "#1f1d1a";
+    const isImage = contentType.startsWith("image/");
+    const style = [
+      `html,body{margin:0;height:100%;background:${backdrop}}`,
+      "iframe{border:0;display:block;width:100%;height:100%}",
+      isImage ? IMAGE_PREVIEW_STYLE : ""
+    ].join("");
     const shell = [
       '<!doctype html><html lang="en"><head>',
       '<meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width,initial-scale=1">',
-      `<style>html,body{margin:0;height:100%;background:${backdrop}}`,
-      "iframe{border:0;display:block;width:100%;height:100%}</style>",
-      "</head><body>",
-      `<iframe src="${escapeHtml(frameUrl.pathname + frameUrl.search)}"></iframe>`,
+      `<style>${style}</style></head><body>`,
+      isImage
+        ? `<img data-src="${src}" alt="${escapeHtml(attachment.filename ?? "")}">` +
+          `<script>${IMAGE_PREVIEW_SCRIPT}</script>`
+        : `<iframe src="${src}"></iframe>`,
       "</body></html>"
     ].join("");
+    // The shell needs only its own inline style and script and the attachment
+    // from this origin, so nothing else may load or run in it.
+    const contentSecurityPolicy = [
+      "default-src 'none'",
+      "img-src 'self'",
+      "frame-src 'self'",
+      `style-src ${cspHashSource(style)}`,
+      ...(isImage ? [`script-src ${cspHashSource(IMAGE_PREVIEW_SCRIPT)}`] : [])
+    ].join("; ");
     return new NextResponse(
       ensureHtmlDocumentTitle(shell, formatAttachmentPageTitle(attachment.filename)),
-      { headers: { "Content-Type": "text/html; charset=utf-8" } }
+      {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Content-Security-Policy": contentSecurityPolicy
+        }
+      }
     );
   }
 
