@@ -211,7 +211,7 @@ export type RecipientAlias = {
   updatedAt: number;
 };
 
-export type McpTokenMetadata = {
+export type AccessTokenMetadata = {
   id: string;
   accountId: string;
   createdByUserId: string;
@@ -221,6 +221,8 @@ export type McpTokenMetadata = {
   expiresAt: number | null;
   lastUsedAt: number | null;
 };
+
+export type McpTokenMetadata = AccessTokenMetadata;
 
 export type McpTokenCreatePayload = {
   label: string;

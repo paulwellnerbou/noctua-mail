@@ -661,11 +661,27 @@ export function initMasterSchema(db: any) {
       expiresAt INTEGER,
       lastUsedAt INTEGER
     );
+
+    CREATE TABLE IF NOT EXISTS calendar_feed_tokens (
+      id TEXT PRIMARY KEY,
+      accountId TEXT NOT NULL,
+      createdByUserId TEXT NOT NULL,
+      label TEXT NOT NULL,
+      tokenHash TEXT NOT NULL UNIQUE,
+      tokenSuffix TEXT NOT NULL,
+      createdAt INTEGER NOT NULL,
+      expiresAt INTEGER,
+      lastUsedAt INTEGER
+    );
   `);
 
   db.prepare(
     `CREATE INDEX IF NOT EXISTS idx_mcp_tokens_account_created
      ON mcp_tokens(accountId, createdAt DESC)`
+  ).run();
+  db.prepare(
+    `CREATE INDEX IF NOT EXISTS idx_calendar_feed_tokens_account_created
+     ON calendar_feed_tokens(accountId, createdAt DESC)`
   ).run();
 
   const inviteColumns = new Set(

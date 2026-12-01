@@ -140,6 +140,7 @@ export async function deleteAccountControlPlane(accountId: string) {
     db.transaction(() => {
       db.prepare(`DELETE FROM user_accounts WHERE accountId = ?`).run(accountId);
       db.prepare(`DELETE FROM mcp_tokens WHERE accountId = ?`).run(accountId);
+      db.prepare(`DELETE FROM calendar_feed_tokens WHERE accountId = ?`).run(accountId);
       db.prepare(`DELETE FROM accounts WHERE id = ?`).run(accountId);
     })();
 

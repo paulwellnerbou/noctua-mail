@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { parseIcsEvents } from "@/lib/calendar";
 import type { CalendarEvent } from "@/lib/data";
-import { patchIcsForEvent, parseIcsLastModified } from "./icsSerializer";
+import {
+  calendarEventToIcs,
+  calendarPreviewToDbEvent,
+  escapeIcsText,
+  foldLine,
+  patchIcsForEvent,
+  parseIcsLastModified
+} from "./icsSerializer";
 
 const BASE_ICS = [
   "BEGIN:VCALENDAR",
@@ -65,15 +73,63 @@ describe("patchIcsForEvent", () => {
     expect(out).toContain("EXDATE;VALUE=DATE:20260117");
   });
 
-  test("emits EXDATE/RDATE with TZID for timezone-based recurrences", () => {
+  test("emits EXDATE/RDATE with TZID as wall time in that zone", () => {
+    // 09:00 in Berlin is 08:00 UTC in January.
     const event = buildEvent({
       startTimezone: "Europe/Berlin",
-      excludedDates: [Date.UTC(2026, 0, 17, 9, 0, 0)],
-      recurrenceDates: [Date.UTC(2026, 0, 24, 9, 0, 0)]
+      excludedDates: [Date.UTC(2026, 0, 17, 8, 0, 0)],
+      recurrenceDates: [Date.UTC(2026, 0, 24, 8, 0, 0)]
     });
     const out = patchIcsForEvent(BASE_ICS, event);
     expect(out).toContain("EXDATE;TZID=Europe/Berlin:20260117T090000");
     expect(out).toContain("RDATE;TZID=Europe/Berlin:20260124T090000");
+  });
+
+  test("writes a zoned DTSTART/DTEND as wall time in that zone", () => {
+    // 09:00 in Berlin is 07:00 UTC in July.
+    const start = Date.UTC(2026, 6, 10, 7, 0, 0);
+    const event = buildEvent({
+      startAtMs: start,
+      endAtMs: start + 60 * 60 * 1000,
+      startTimezone: "Europe/Berlin",
+      endTimezone: "Europe/Berlin"
+    });
+    const out = patchIcsForEvent(BASE_ICS, event);
+    expect(lineFor(out, "DTSTART")).toBe("DTSTART;TZID=Europe/Berlin:20260710T090000");
+    expect(lineFor(out, "DTEND")).toBe("DTEND;TZID=Europe/Berlin:20260710T100000");
+  });
+
+  test("keeps the zone and wall time of a zone it cannot resolve", () => {
+    const rawIcs = BASE_ICS.replace(
+      "DTSTART:20260110T090000Z",
+      "DTSTART;TZID=Customized Time Zone:20260110T090000"
+    )
+      .replace("DTEND:20260110T093000Z", "DTEND;TZID=Customized Time Zone:20260110T093000")
+      .replace(
+        "RRULE:FREQ=WEEKLY;BYDAY=MO",
+        "RRULE:FREQ=WEEKLY;BYDAY=MO\r\nEXDATE;TZID=Customized Time Zone:20260117T090000"
+      );
+    const [preview] = parseIcsEvents(rawIcs);
+    const event = { ...calendarPreviewToDbEvent(preview, "acc-1", "caldav"), summary: "Renamed" };
+    expect(event.startTimezone).toBe("Customized Time Zone");
+
+    const out = patchIcsForEvent(rawIcs, event);
+    expect(lineFor(out, "SUMMARY")).toBe("SUMMARY:Renamed");
+    expect(lineFor(out, "DTSTART")).toBe("DTSTART;TZID=Customized Time Zone:20260110T090000");
+    expect(lineFor(out, "DTEND")).toBe("DTEND;TZID=Customized Time Zone:20260110T093000");
+    expect(lineFor(out, "EXDATE")).toBe("EXDATE;TZID=Customized Time Zone:20260117T090000");
+  });
+
+  test("writes UTC times with a Z instead of a TZID", () => {
+    const event = buildEvent({
+      startTimezone: "UTC",
+      endTimezone: "UTC",
+      excludedDates: [Date.UTC(2026, 0, 17, 9, 0, 0)]
+    });
+    const out = patchIcsForEvent(BASE_ICS, event);
+    expect(lineFor(out, "DTSTART")).toBe("DTSTART:20260110T090000Z");
+    expect(lineFor(out, "DTEND")).toBe("DTEND:20260110T093000Z");
+    expect(lineFor(out, "EXDATE")).toBe("EXDATE:20260117T090000Z");
   });
 
   test("replaces RRULE on truncation", () => {
@@ -176,6 +232,87 @@ describe("patchIcsForEvent", () => {
     const out = patchIcsForEvent(undefined, buildEvent());
     expect(out).toContain("BEGIN:VCALENDAR");
     expect(out).toContain("UID:evt-1@example.test");
+  });
+});
+
+describe("calendarEventToIcs", () => {
+  test("round-trips a zoned event to the wall time it was created with", () => {
+    const start = Date.UTC(2026, 6, 10, 7, 0, 0);
+    const out = calendarEventToIcs(
+      buildEvent({
+        startAtMs: start,
+        endAtMs: start + 60 * 60 * 1000,
+        startTimezone: "Europe/Berlin",
+        endTimezone: "Europe/Berlin",
+        recurrenceRule: undefined
+      })
+    );
+    expect(lineFor(out, "DTSTART")).toBe("DTSTART;TZID=Europe/Berlin:20260710T090000");
+    expect(lineFor(out, "DTEND")).toBe("DTEND;TZID=Europe/Berlin:20260710T100000");
+  });
+
+  test("names a Windows zone by its IANA id", () => {
+    const out = calendarEventToIcs(
+      buildEvent({ startTimezone: "W. Europe Standard Time", recurrenceRule: undefined })
+    );
+    expect(lineFor(out, "DTSTART")).toBe("DTSTART;TZID=Europe/Berlin:20260110T100000");
+  });
+
+  test("falls back to UTC for a zone that cannot be resolved", () => {
+    const out = calendarEventToIcs(
+      buildEvent({
+        startTimezone: "Not/AZone",
+        excludedDates: [Date.UTC(2026, 0, 17, 9, 0, 0)]
+      })
+    );
+    expect(lineFor(out, "DTSTART")).toBe("DTSTART:20260110T090000Z");
+    expect(lineFor(out, "EXDATE")).toBe("EXDATE:20260117T090000Z");
+  });
+
+  test("writes an all-day event as dates", () => {
+    const start = Date.UTC(2026, 0, 10);
+    const out = calendarEventToIcs(
+      buildEvent({ allDay: true, startAtMs: start, endAtMs: start + 24 * 60 * 60 * 1000 })
+    );
+    expect(lineFor(out, "DTSTART")).toBe("DTSTART;VALUE=DATE:20260110");
+    expect(lineFor(out, "DTEND")).toBe("DTEND;VALUE=DATE:20260111");
+  });
+});
+
+describe("escapeIcsText", () => {
+  test("escapes every kind of line break", () => {
+    expect(escapeIcsText("one\r\ntwo\nthree\rfour")).toBe("one\\ntwo\\nthree\\nfour");
+  });
+});
+
+describe("foldLine", () => {
+  test("folds at 75 characters with a leading space on continuation lines", () => {
+    const folded = foldLine(`SUMMARY:${"a".repeat(150)}`);
+    const parts = folded.split("\r\n");
+    expect(parts[0]).toHaveLength(75);
+    expect(parts.slice(1).every((part) => part.startsWith(" ") && part.length <= 75)).toBe(true);
+    expect(parts.map((part, index) => (index === 0 ? part : part.slice(1))).join("")).toBe(
+      `SUMMARY:${"a".repeat(150)}`
+    );
+  });
+
+  test("leaves a line of exactly 75 octets alone", () => {
+    const line = "a".repeat(75);
+    expect(foldLine(line)).toBe(line);
+    expect(foldLine("")).toBe("");
+  });
+
+  test("counts octets, not characters, and never folds inside a character", () => {
+    const line = `SUMMARY:${"\u00fc".repeat(60)}\u{1F389}${"b".repeat(40)}`;
+    const parts = foldLine(line).split("\r\n");
+    expect(parts.length).toBeGreaterThan(2);
+    for (const part of parts) {
+      expect(Buffer.byteLength(part, "utf8")).toBeLessThanOrEqual(75);
+      // A character cut in half would come back as U+FFFD.
+      expect(Buffer.from(part, "utf8").toString("utf8")).toBe(part);
+      expect(part).not.toContain("\ufffd");
+    }
+    expect(parts.map((part, index) => (index === 0 ? part : part.slice(1))).join("")).toBe(line);
   });
 });
 

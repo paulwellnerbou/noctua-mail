@@ -123,6 +123,28 @@ export function buildAccountCalendarInvitesProcessPath(accountId: string) {
   return buildAccountApiPath(accountId, "/calendar/invites/process");
 }
 
+export function buildAccountCalendarFeedTokensPath(accountId: string) {
+  return buildAccountApiPath(accountId, "/calendar/feed-tokens");
+}
+
+export function buildAccountCalendarFeedTokenPath(accountId: string, tokenId: string) {
+  return buildAccountApiPath(accountId, `/calendar/feed-tokens/${encodeURIComponent(tokenId)}`);
+}
+
+/** Path of the published ICS feed; the token in it is the only credential. */
+export function buildCalendarFeedPath(feedToken: string) {
+  return `/api/calendar/feed/${encodeURIComponent(feedToken)}/calendar.ics`;
+}
+
+/**
+ * The feed's address in both spellings: `webcal:` makes a calendar app offer
+ * to subscribe, the plain URL is for services that ask for one to paste.
+ */
+export function buildCalendarFeedUrls(origin: string, feedToken: string) {
+  const url = `${origin}${buildCalendarFeedPath(feedToken)}`;
+  return { url, webcalUrl: url.replace(/^https?:/i, "webcal:") };
+}
+
 export function buildAccountCalendarDeviceTimeZonePath(accountId: string) {
   return buildAccountApiPath(accountId, "/calendar/device-time-zone");
 }

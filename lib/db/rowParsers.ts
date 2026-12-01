@@ -3,7 +3,7 @@ import type {
   CaldavConfig,
   DeeplConfig,
   InviteCode,
-  McpTokenMetadata,
+  AccessTokenMetadata,
   User
 } from "../data";
 import { normalizeAccountSettings } from "../accountSettings";
@@ -40,7 +40,7 @@ export function mapUserRow(row: any): User {
   };
 }
 
-export type StoredMcpTokenRow = {
+export type StoredAccessTokenRow = {
   id?: string | null;
   accountId?: string | null;
   createdByUserId?: string | null;
@@ -52,7 +52,7 @@ export type StoredMcpTokenRow = {
   lastUsedAt?: number | null;
 };
 
-export function mapMcpTokenRow(row: StoredMcpTokenRow): McpTokenMetadata {
+export function mapAccessTokenRow(row: StoredAccessTokenRow): AccessTokenMetadata {
   return {
     id: String(row.id ?? ""),
     accountId: String(row.accountId ?? ""),
