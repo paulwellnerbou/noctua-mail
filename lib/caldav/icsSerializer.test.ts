@@ -120,6 +120,32 @@ describe("patchIcsForEvent", () => {
     expect(lineFor(out, "EXDATE")).toBe("EXDATE;TZID=Customized Time Zone:20260117T090000");
   });
 
+  test("keeps an unresolvable zone name that needs quoting or holds a backslash", () => {
+    for (const tzid of ['"Custom, Zone"', "Custom\\Zone"]) {
+      const rawIcs = BASE_ICS.replace(
+        "DTSTART:20260110T090000Z",
+        `DTSTART;TZID=${tzid}:20260110T090000`
+      );
+      const [preview] = parseIcsEvents(rawIcs);
+      const out = patchIcsForEvent(rawIcs, calendarPreviewToDbEvent(preview, "acc-1", "caldav"));
+      expect(lineFor(out, "DTSTART")).toBe(`DTSTART;TZID=${tzid}:20260110T090000`);
+    }
+  });
+
+  test("writes UTC for a zone name no parameter value can hold", () => {
+    for (const zone of ['Custom "Zone"', 'Zone",Other', "Zone\u0007"]) {
+      const event = buildEvent({
+        startTimezone: zone,
+        endTimezone: zone,
+        excludedDates: [Date.UTC(2026, 0, 17, 9, 0, 0)]
+      });
+      const out = patchIcsForEvent(BASE_ICS, event);
+      expect(lineFor(out, "DTSTART")).toBe("DTSTART:20260110T090000Z");
+      expect(lineFor(out, "DTEND")).toBe("DTEND:20260110T093000Z");
+      expect(lineFor(out, "EXDATE")).toBe("EXDATE:20260117T090000Z");
+    }
+  });
+
   test("writes UTC times with a Z instead of a TZID", () => {
     const event = buildEvent({
       startTimezone: "UTC",

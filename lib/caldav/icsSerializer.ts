@@ -32,6 +32,7 @@ type IcsDateForm = { param: string; format: (ms: number) => string };
 /**
  * What to do with a zone name the runtime cannot resolve: "keep" it when the
  * surrounding ICS defines it in a VTIMEZONE, write "utc" when nothing does.
+ * A name no TZID parameter can hold is written as "utc" either way.
  */
 type UnresolvedZone = "keep" | "utc";
 
@@ -43,7 +44,12 @@ function formatIcsProcessLocalDayTime(date: Date): string {
   return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}T${pad2(date.getHours())}${pad2(date.getMinutes())}${pad2(date.getSeconds())}`;
 }
 
-function quoteIcsParamValue(value: string): string {
+// RFC 5545 has no escape inside a parameter value: a backslash is literal,
+// and a double quote or control character cannot be written at all.
+const ICS_PARAM_UNWRITABLE = /["\u0000-\u0008\u000A-\u001F\u007F]/;
+
+function toIcsParamValue(value: string): string | null {
+  if (ICS_PARAM_UNWRITABLE.test(value)) return null;
   return /[,:;]/.test(value) ? `"${value}"` : value;
 }
 
@@ -70,9 +76,10 @@ function resolveIcsDateForm(
     };
   }
   const unresolved = timezone?.trim();
-  if (unresolved && unresolvedZone === "keep") {
+  const tzid = unresolved && unresolvedZone === "keep" ? toIcsParamValue(unresolved) : null;
+  if (tzid) {
     return {
-      param: `;TZID=${quoteIcsParamValue(unresolved)}`,
+      param: `;TZID=${tzid}`,
       format: (ms) => formatIcsProcessLocalDayTime(new Date(ms))
     };
   }
