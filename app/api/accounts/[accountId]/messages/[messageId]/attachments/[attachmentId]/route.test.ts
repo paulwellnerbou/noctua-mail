@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { describe, expect, test } from "bun:test";
 import type { Account, Attachment, Folder, Message } from "@/lib/data";
 import { sealSession, type SessionData } from "@/lib/auth";
@@ -103,7 +103,12 @@ async function fetchPreviewShell(accountId: string, messageId: string, attachmen
   );
   expect(response.status).toBe(200);
   expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
-  return { path, html: await response.text() };
+  return { path, html: await response.text(), headers: response.headers };
+}
+
+function cspHashOfInline(html: string, tag: "style" | "script") {
+  const text = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(html)?.[1] ?? "";
+  return `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
 }
 
 async function fetchAttachment(accountId: string, messageId: string, attachmentId: string, query = "") {
@@ -224,5 +229,30 @@ describe("GET /api/accounts/[accountId]/messages/[messageId]/attachments/[attach
     expect(text.html).toContain("background:#fff");
     const pdf = await fetchPreviewShell(accountId, messageId, "att-preview-pdf-2");
     expect(pdf.html).toContain("background:#1f1d1a");
+  });
+
+  test("is not stored and may load only its own inline code and the attachment", async () => {
+    const { accountId, messageId } = await seedAttachments([
+      { id: "att-preview-csp-image-0", filename: "photo.jpg", contentType: "image/jpeg", size: 10, inline: false },
+      { id: "att-preview-csp-pdf-1", filename: "report.pdf", contentType: "application/pdf", size: 10, inline: false }
+    ]);
+
+    const image = await fetchPreviewShell(accountId, messageId, "att-preview-csp-image-0");
+    expect(image.headers.get("Cache-Control")).toBe("no-store");
+    expect(image.headers.get("Content-Security-Policy")).toBe(
+      [
+        "default-src 'none'",
+        "img-src 'self'",
+        "frame-src 'self'",
+        `style-src ${cspHashOfInline(image.html, "style")}`,
+        `script-src ${cspHashOfInline(image.html, "script")}`
+      ].join("; ")
+    );
+
+    const pdf = await fetchPreviewShell(accountId, messageId, "att-preview-csp-pdf-1");
+    expect(pdf.headers.get("Cache-Control")).toBe("no-store");
+    expect(pdf.headers.get("Content-Security-Policy")).toBe(
+      ["default-src 'none'", "img-src 'self'", "frame-src 'self'", `style-src ${cspHashOfInline(pdf.html, "style")}`].join("; ")
+    );
   });
 });

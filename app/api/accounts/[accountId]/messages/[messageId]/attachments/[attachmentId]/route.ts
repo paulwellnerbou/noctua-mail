@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { type AccountRouteParams, getAccountIdFromParams } from "@/app/api/_helpers/accountContext";
 import { getAttachmentMeta } from "@/lib/db";
@@ -59,6 +60,11 @@ img.addEventListener("error", () => {
 img.src = img.dataset.src;
 })();`;
 
+/** CSP source expression that allows exactly this inline style or script text. */
+function cspHashSource(text: string) {
+  return `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
+}
+
 export async function GET(request: Request, { params }: Params) {
   const session = requireSessionOr401(request);
   if (session instanceof NextResponse) return session;
@@ -93,23 +99,40 @@ export async function GET(request: Request, { params }: Params) {
     // the frame; images and PDFs sit on the dark one.
     const backdrop = contentType.startsWith("text/") ? "#fff" : "#1f1d1a";
     const isImage = contentType.startsWith("image/");
+    const style = [
+      `html,body{margin:0;height:100%;background:${backdrop}}`,
+      "iframe{border:0;display:block;width:100%;height:100%}",
+      isImage ? IMAGE_PREVIEW_STYLE : ""
+    ].join("");
     const shell = [
       '<!doctype html><html lang="en"><head>',
       '<meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width,initial-scale=1">',
-      `<style>html,body{margin:0;height:100%;background:${backdrop}}`,
-      "iframe{border:0;display:block;width:100%;height:100%}",
-      isImage ? IMAGE_PREVIEW_STYLE : "",
-      "</style></head><body>",
+      `<style>${style}</style></head><body>`,
       isImage
         ? `<img data-src="${src}" alt="${escapeHtml(attachment.filename ?? "")}">` +
           `<script>${IMAGE_PREVIEW_SCRIPT}</script>`
         : `<iframe src="${src}"></iframe>`,
       "</body></html>"
     ].join("");
+    // The shell needs only its own inline style and script and the attachment
+    // from this origin, so nothing else may load or run in it.
+    const contentSecurityPolicy = [
+      "default-src 'none'",
+      "img-src 'self'",
+      "frame-src 'self'",
+      `style-src ${cspHashSource(style)}`,
+      ...(isImage ? [`script-src ${cspHashSource(IMAGE_PREVIEW_SCRIPT)}`] : [])
+    ].join("; ");
     return new NextResponse(
       ensureHtmlDocumentTitle(shell, formatAttachmentPageTitle(attachment.filename)),
-      { headers: { "Content-Type": "text/html; charset=utf-8" } }
+      {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Content-Security-Policy": contentSecurityPolicy
+        }
+      }
     );
   }
 
