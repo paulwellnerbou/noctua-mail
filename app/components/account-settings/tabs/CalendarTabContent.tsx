@@ -104,7 +104,7 @@ export default function CalendarTabContent({
 
   const weekStartsOn = editingAccount.settings?.calendar?.weekStartsOn ?? "monday";
   const timeZone = editingAccount.settings?.calendar?.timeZone ?? "";
-  const deviceTimeZone = useMemo(resolveDeviceCalendarTimeZone, []);
+  const deviceTimeZone = useMemo(() => resolveDeviceCalendarTimeZone(), []);
   const timeZoneGroups = useMemo(() => {
     const zones = listSupportedCalendarTimeZones();
     // A stored zone this browser does not list would otherwise render an empty trigger.
