@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import type { ComponentPropsWithoutRef } from "react";
 import { Bot, Check } from "lucide-react";
 import type { Message } from "@/lib/data";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
+import { useCopyFeedback } from "@/app/components/useCopyFeedback";
 
 type CopyMcpReferenceButtonProps = {
   message: Message;
@@ -22,16 +22,8 @@ export default function CopyMcpReferenceButton({
   size,
   iconSize
 }: CopyMcpReferenceButtonProps) {
-  const [copied, setCopied] = useState(false);
-  const resetTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (resetTimerRef.current !== null) {
-        window.clearTimeout(resetTimerRef.current);
-      }
-    };
-  }, []);
+  const { copiedKey, copy } = useCopyFeedback();
+  const copied = copiedKey !== null;
 
   return (
     <TooltipIconButton
@@ -40,21 +32,9 @@ export default function CopyMcpReferenceButton({
       color={copied ? "green" : "gray"}
       tooltip={copied ? "Copied" : "Copy reference for MCP/AI clients"}
       aria-label="Copy reference for MCP/AI clients"
-      onClick={async (event) => {
+      onClick={(event) => {
         event.stopPropagation();
-        try {
-          await navigator.clipboard.writeText(buildMcpMessageReference(message));
-        } catch {
-          return;
-        }
-        setCopied(true);
-        if (resetTimerRef.current !== null) {
-          window.clearTimeout(resetTimerRef.current);
-        }
-        resetTimerRef.current = window.setTimeout(() => {
-          setCopied(false);
-          resetTimerRef.current = null;
-        }, 1200);
+        void copy(buildMcpMessageReference(message));
       }}
     >
       {copied ? <Check size={iconSize} /> : <Bot size={iconSize} />}

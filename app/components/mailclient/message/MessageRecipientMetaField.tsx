@@ -4,6 +4,7 @@ import styles from "./ThreadMessageCard.module.css";
 import EmailAddressMenu, { type EmailAddressMenuAction } from "./EmailAddressMenu";
 import { parseAddressList } from "../utils/parseAddressList";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
+import { useCopyFeedback } from "@/app/components/useCopyFeedback";
 
 type MessageRecipientMetaFieldProps = {
   label: "From" | "To" | "Cc" | "Bcc";
@@ -37,26 +38,16 @@ export default function MessageRecipientMetaField({
   onComposeTo
 }: MessageRecipientMetaFieldProps) {
   const [expanded, setExpanded] = useState(false);
-  const [copyOk, setCopyOk] = useState(false);
+  const { copiedKey, copy } = useCopyFeedback();
   const [hasOverflow, setHasOverflow] = useState(false);
-  const resetTimerRef = useRef<number | null>(null);
   const valueRef = useRef<HTMLSpanElement | null>(null);
   const text = value ?? "";
   const normalizedCopyValue = copyValue?.trim() ?? "";
   const shouldMeasureOverflow = expandable && text.length > expandThreshold;
 
-  useEffect(
-    () => () => {
-      if (resetTimerRef.current !== null) {
-        window.clearTimeout(resetTimerRef.current);
-      }
-    },
-    []
-  );
-
   const hasCopy = normalizedCopyValue.length > 0;
   const canToggle = shouldMeasureOverflow && (expanded || hasOverflow);
-  const copyActive = copyOk;
+  const copyActive = copiedKey !== null;
 
   useEffect(() => {
     if (!shouldMeasureOverflow) return;
@@ -91,21 +82,9 @@ export default function MessageRecipientMetaField({
 
   if (hideWhenEmpty && !text.trim()) return null;
 
-  const handleCopy = async () => {
+  const handleCopy = () => {
     if (!hasCopy) return;
-    try {
-      await navigator.clipboard.writeText(normalizedCopyValue);
-      setCopyOk(true);
-      if (resetTimerRef.current !== null) {
-        window.clearTimeout(resetTimerRef.current);
-      }
-      resetTimerRef.current = window.setTimeout(() => {
-        setCopyOk(false);
-        resetTimerRef.current = null;
-      }, 1200);
-    } catch {
-      // ignore
-    }
+    void copy(normalizedCopyValue);
   };
 
   const parsed = onSearchByAddress ? parseAddressList(text) : [];

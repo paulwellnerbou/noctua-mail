@@ -5,6 +5,9 @@ import type { AccountDateFormat } from "@/lib/data";
 import { formatAccountMediumDateTime } from "@/lib/dateFormatting";
 import { useIsDesktop } from "@/lib/desktop";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
+import { useCopyFeedback } from "@/app/components/useCopyFeedback";
+
+const ADMIN_COPY_RESET_MS = 1400;
 
 type StorageInfo = {
   dataDir: string;
@@ -14,21 +17,16 @@ type StorageInfo = {
 };
 
 function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+  const { copiedKey, copy } = useCopyFeedback(ADMIN_COPY_RESET_MS);
   return (
     <TooltipIconButton
       size="1"
       variant="soft"
       color="gray"
       tooltip="Copy path"
-      onClick={() => {
-        navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1400);
-        }).catch(() => {});
-      }}
+      onClick={() => void copy(text)}
     >
-      {copied ? <Check size={13} /> : <Copy size={13} />}
+      {copiedKey !== null ? <Check size={13} /> : <Copy size={13} />}
     </TooltipIconButton>
   );
 }
@@ -123,7 +121,7 @@ export default function AdminTabContent({
   const [error, setError] = useState<string | null>(null);
   const [latestGeneratedInviteCode, setLatestGeneratedInviteCode] = useState<string | null>(null);
   const [generatingInviteCode, setGeneratingInviteCode] = useState(false);
-  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const { copiedKey: copiedCode, copy: copyToClipboard } = useCopyFeedback(ADMIN_COPY_RESET_MS);
   const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null);
 
   const request = apiFetch ?? fetch;
@@ -212,19 +210,14 @@ export default function AdminTabContent({
     }
   }, [isAdminUser, loadAdminData, onInviteGenerated, readError, request]);
 
-  const copyInviteCode = useCallback(async (code: string) => {
-    const normalized = code.trim();
-    if (!normalized) return;
-    try {
-      await navigator.clipboard.writeText(normalized);
-      setCopiedCode(normalized);
-      window.setTimeout(() => {
-        setCopiedCode((current) => (current === normalized ? null : current));
-      }, 1400);
-    } catch {
-      // no-op
-    }
-  }, []);
+  const copyInviteCode = useCallback(
+    async (code: string) => {
+      const normalized = code.trim();
+      if (!normalized) return;
+      await copyToClipboard(normalized);
+    },
+    [copyToClipboard]
+  );
 
   const desktop = useIsDesktop();
 
@@ -254,7 +247,6 @@ export default function AdminTabContent({
     setError(null);
     setLatestGeneratedInviteCode(null);
     setGeneratingInviteCode(false);
-    setCopiedCode(null);
   }, [isAdminUser]);
 
   return (

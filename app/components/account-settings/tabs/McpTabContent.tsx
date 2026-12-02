@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Badge, Box, Button, Card, Flex, Select, Text, TextField } from "@radix-ui/themes";
 import {
@@ -10,6 +10,7 @@ import {
 import type { AccountDateFormat, McpTokenMetadata } from "@/lib/data";
 import { formatAccountTimestampLabel } from "@/lib/dateFormatting";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
+import { useCopyFeedback } from "@/app/components/useCopyFeedback";
 import McpClientSetup from "@/app/components/account-settings/McpClientSetup";
 
 type Props = {
@@ -88,9 +89,8 @@ export default function McpTabContent({
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [deletingId, setDeletingId] = useState("");
-  const [copiedValue, setCopiedValue] = useState<string | null>(null);
+  const { copiedKey: copiedValue, copy } = useCopyFeedback();
   const [error, setError] = useState("");
-  const copyResetTimerRef = useRef<number | null>(null);
   const serverUrl = useMemo(() => {
     if (typeof window === "undefined") return "/api/mcp";
     return `${window.location.origin}/api/mcp`;
@@ -131,31 +131,14 @@ export default function McpTabContent({
     }
   }, [isActive, isExistingAccount, loadTokens]);
 
-  useEffect(() => {
-    return () => {
-      if (copyResetTimerRef.current !== null) {
-        window.clearTimeout(copyResetTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleCopy = useCallback(async (value: string) => {
-    const normalized = value.trim();
-    if (!normalized) return;
-    try {
-      await navigator.clipboard.writeText(normalized);
-      setCopiedValue(normalized);
-      if (copyResetTimerRef.current !== null) {
-        window.clearTimeout(copyResetTimerRef.current);
-      }
-      copyResetTimerRef.current = window.setTimeout(() => {
-        setCopiedValue((current) => (current === normalized ? null : current));
-        copyResetTimerRef.current = null;
-      }, 1200);
-    } catch {
-      // ignore
-    }
-  }, []);
+  const handleCopy = useCallback(
+    async (value: string) => {
+      const normalized = value.trim();
+      if (!normalized) return;
+      await copy(normalized);
+    },
+    [copy]
+  );
 
   const handleCreate = useCallback(async () => {
     if (!accountId) return;

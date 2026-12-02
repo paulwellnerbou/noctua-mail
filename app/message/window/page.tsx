@@ -54,7 +54,6 @@ export default function MessageWindowPage() {
   const [error, setError] = useState("");
   const [dateFormat, setDateFormat] = useState<AccountDateFormat>("locale");
   const [actionError, setActionError] = useState("");
-  const [copyStatus, setCopyStatus] = useState<Record<string, boolean>>({});
   const [pendingMessageActions, setPendingMessageActions] = useState<Set<string>>(new Set());
   const [messageTabs, setMessageTabs] = useState<Record<string, MessageTab>>({});
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
@@ -317,18 +316,6 @@ export default function MessageWindowPage() {
       const { [targetMessageId]: _omit, ...rest } = prev;
       return rest;
     });
-  };
-
-  const triggerCopy = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopyStatus((prev) => ({ ...prev, [key]: true }));
-      window.setTimeout(() => {
-        setCopyStatus((prev) => ({ ...prev, [key]: false }));
-      }, 1200);
-    } catch {
-      // ignore
-    }
   };
 
   const safeMessage = message;
