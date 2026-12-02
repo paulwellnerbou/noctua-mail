@@ -4,7 +4,7 @@ import type { Account } from "@/lib/data";
 import { sealSession, type SessionData } from "@/lib/auth";
 import { dbModulePromise } from "@/lib/testDbHarness";
 
-const { insertMcpToken, listMcpTokens, upsertAccount } = await dbModulePromise;
+const { addUserAccountLink, insertMcpToken, listMcpTokens, upsertAccount } = await dbModulePromise;
 
 const { GET } = await import("./route");
 const { DELETE } = await import("./[tokenId]/route");
@@ -87,15 +87,15 @@ describe("user MCP token routes", () => {
     const activeAccount = await createAccount(userId);
     const secondAccount = await createAccount(userId);
     const foreignAccount = await createAccount(otherUserId);
+    const base = Date.now() - 10_000;
 
-    const older = await createToken(activeAccount, userId, { createdAt: Date.now() - 2000 });
-    const newer = await createToken(secondAccount, userId, {
-      createdAt: Date.now() - 1000,
+    const onActive = await createToken(activeAccount, userId, { createdAt: base });
+    const onSecond = await createToken(secondAccount, userId, {
+      createdAt: base + 1,
       expiresAt: Date.now() + 60 * 60 * 1000
     });
-    await createToken(secondAccount, userId, { expiresAt: Date.now() - 1000 });
-    await createToken(secondAccount, otherUserId);
-    await createToken(foreignAccount, userId);
+    await createToken(secondAccount, userId, { createdAt: base + 2, expiresAt: Date.now() - 1000 });
+    await createToken(foreignAccount, otherUserId, { createdAt: base + 3 });
 
     const response = await listTokens(sessionCookie(userId, activeAccount.id));
 
@@ -103,9 +103,44 @@ describe("user MCP token routes", () => {
     const body = (await response.json()) as ListBody;
     expect(body.ok).toBe(true);
     expect(body.tokens?.map((token) => [token.id, token.accountEmail])).toEqual([
-      [newer.id, secondAccount.email],
-      [older.id, activeAccount.email]
+      [onSecond.id, secondAccount.email],
+      [onActive.id, activeAccount.email]
     ]);
+  });
+
+  test("lists tokens other users created on accounts the user owns or is linked to", async () => {
+    const userId = uniqueId("user");
+    const otherUserId = uniqueId("other-user");
+    const ownedAccount = await createAccount(userId);
+    const linkedAccount = await createAccount(otherUserId);
+    await addUserAccountLink(userId, linkedAccount.id);
+    const base = Date.now() - 10_000;
+
+    const onOwned = await createToken(ownedAccount, otherUserId, { createdAt: base });
+    const onLinked = await createToken(linkedAccount, otherUserId, { createdAt: base + 1 });
+
+    const body = (await (await listTokens(sessionCookie(userId, ownedAccount.id))).json()) as ListBody;
+
+    expect(body.tokens?.map((token) => [token.id, token.accountEmail])).toEqual([
+      [onLinked.id, linkedAccount.email],
+      [onOwned.id, ownedAccount.email]
+    ]);
+  });
+
+  test("keeps listing the user's own token after losing access to its account", async () => {
+    const userId = uniqueId("user");
+    const otherUserId = uniqueId("other-user");
+    const activeAccount = await createAccount(userId);
+    const formerAccount = await createAccount(otherUserId);
+    const token = await createToken(formerAccount, userId);
+
+    const body = (await (await listTokens(sessionCookie(userId, activeAccount.id))).json()) as ListBody;
+
+    expect(body.tokens?.map((item) => [item.id, item.accountEmail])).toEqual([
+      [token.id, formerAccount.email]
+    ]);
+    expect((await deleteToken(token.id, sessionCookie(userId, activeAccount.id))).status).toBe(200);
+    expect(await listMcpTokens(formerAccount.id)).toEqual([]);
   });
 
   test("deletes the user's token on an account other than the active one", async () => {
@@ -120,13 +155,26 @@ describe("user MCP token routes", () => {
     expect(await listMcpTokens(secondAccount.id)).toEqual([]);
   });
 
-  test("does not delete a token another user created", async () => {
+  test("lets an account owner delete a token another user created on it", async () => {
     const ownerId = uniqueId("user");
     const otherUserId = uniqueId("other-user");
     const account = await createAccount(ownerId);
+    const token = await createToken(account, otherUserId);
+
+    const response = await deleteToken(token.id, sessionCookie(ownerId, account.id));
+
+    expect(response.status).toBe(200);
+    expect(await listMcpTokens(account.id)).toEqual([]);
+  });
+
+  test("does not delete a token of another user on an account the user cannot access", async () => {
+    const ownerId = uniqueId("user");
+    const strangerId = uniqueId("stranger");
+    const account = await createAccount(ownerId);
+    const strangerAccount = await createAccount(strangerId);
     const token = await createToken(account, ownerId);
 
-    const response = await deleteToken(token.id, sessionCookie(otherUserId, account.id));
+    const response = await deleteToken(token.id, sessionCookie(strangerId, strangerAccount.id));
 
     expect(response.status).toBe(404);
     expect((await listMcpTokens(account.id)).map((item) => item.id)).toEqual([token.id]);

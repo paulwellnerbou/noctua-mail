@@ -24,6 +24,13 @@ export async function getAccountsForUser(
   return db.getAccountsForUser(...args);
 }
 
+export async function listAccessibleAccountIdsForUser(
+  ...args: Parameters<ServerDbModule["listAccessibleAccountIdsForUser"]>
+) {
+  const db = await loadServerDb();
+  return db.listAccessibleAccountIdsForUser(...args);
+}
+
 export async function getFolders(...args: Parameters<ServerDbModule["getFolders"]>) {
   const db = await loadServerDb();
   return db.getFolders(...args);
@@ -61,11 +68,11 @@ export async function listMcpTokens(...args: Parameters<ServerDbModule["listMcpT
   return db.listMcpTokens(...args);
 }
 
-export async function listActiveMcpTokensCreatedByUser(
-  ...args: Parameters<ServerDbModule["listActiveMcpTokensCreatedByUser"]>
+export async function listActiveMcpTokensForUser(
+  ...args: Parameters<ServerDbModule["listActiveMcpTokensForUser"]>
 ) {
   const db = await loadServerDb();
-  return db.listActiveMcpTokensCreatedByUser(...args);
+  return db.listActiveMcpTokensForUser(...args);
 }
 
 export async function resolveThreadingForAccountMessages<T extends ResolveThreadingMessage>(
@@ -95,11 +102,11 @@ export async function listThreadMessages(
   return db.listThreadMessages(...args);
 }
 
-export async function deleteMcpTokenCreatedByUser(
-  ...args: Parameters<ServerDbModule["deleteMcpTokenCreatedByUser"]>
+export async function deleteMcpTokenForUser(
+  ...args: Parameters<ServerDbModule["deleteMcpTokenForUser"]>
 ) {
   const db = await loadServerDb();
-  return db.deleteMcpTokenCreatedByUser(...args);
+  return db.deleteMcpTokenForUser(...args);
 }
 
 export async function touchMcpTokenLastUsed(
