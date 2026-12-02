@@ -228,10 +228,3 @@
 .calendar-now-scope .calendar-month-view .calendar-day-today .calendar-event {
   margin-inline-end: 20px;
 }
-
-/* Compact mode */
-.calendar-compact .calendar-day-number {
-  font-size: 0.7em;
-  margin: 0;
-  padding: 2px 4px;
-}

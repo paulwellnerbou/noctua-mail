@@ -42,14 +42,8 @@ import {
 } from "./calendarNowIndicator";
 import "./fullcalendar-theme.css";
 
-export type CalendarViewHandle = {
-  goToDate: (date: Date) => void;
-  goToToday: () => void;
-};
-
 type Props = {
   accountId: string;
-  compact?: boolean;
   firstDay?: 0 | 1;
   onEventClick?: (
     event: CalendarEvent | CalendarReminder,
@@ -198,7 +192,6 @@ function buildEventHoverTitle(arg: MountInfo<EventDisplayInfo>, dateFormat?: Acc
 
 export default function CalendarView({
   accountId,
-  compact = false,
   firstDay = 1,
   onEventClick,
   onDateClick,
@@ -213,9 +206,7 @@ export default function CalendarView({
   const fetchRequestIdRef = useRef(0);
   const previousAccountIdRef = useRef<string | null>(null);
   const [initialView] = useState<string>(getSavedView);
-  const [initialDate] = useState<Date | undefined>(() =>
-    compact ? undefined : getSavedDate()
-  );
+  const [initialDate] = useState<Date | undefined>(getSavedDate);
   const nowFractionRef = useRef<HTMLDivElement>(null);
 
   const fetchEvents = useCallback(
@@ -271,14 +262,12 @@ export default function CalendarView({
 
   const handleDatesSet = useCallback(
     (arg: DatesSetInfo) => {
-      if (!compact) {
-        try {
-          localStorage.setItem(CALENDAR_VIEW_KEY, arg.view.type);
-          // currentStart is the interval start (1st of month / week start),
-          // not arg.start, which can bleed into the previous month's days.
-          sessionStorage.setItem(CALENDAR_DATE_KEY, arg.view.currentStart.toISOString());
-        } catch {}
-      }
+      try {
+        localStorage.setItem(CALENDAR_VIEW_KEY, arg.view.type);
+        // currentStart is the interval start (1st of month / week start),
+        // not arg.start, which can bleed into the previous month's days.
+        sessionStorage.setItem(CALENDAR_DATE_KEY, arg.view.currentStart.toISOString());
+      } catch {}
       const startMs = arg.start.getTime();
       const endMs = arg.end.getTime();
       const prev = fetchRangeRef.current;
@@ -286,7 +275,7 @@ export default function CalendarView({
       fetchRangeRef.current = { startMs, endMs };
       void fetchEvents(startMs, endMs);
     },
-    [compact, fetchEvents]
+    [fetchEvents]
   );
 
   const handleEventClick = useCallback(
@@ -369,28 +358,6 @@ export default function CalendarView({
       window.removeEventListener(CALENDAR_REMINDERS_UPDATED_EVENT, handleCalendarDataUpdated);
     };
   }, [calendarRef, fetchEvents]);
-
-  if (compact) {
-    return (
-      <FullCalendar
-        ref={calendarRef}
-        plugins={[classicThemePlugin, dayGridPlugin]}
-        className="calendar-root calendar-compact"
-        {...CALENDAR_CLASS_OPTIONS}
-        initialView="dayGridMonth"
-        headerToolbar={false}
-        firstDay={firstDay}
-        events={fullCalendarEvents}
-        eventDidMount={handleEventDidMount}
-        datesSet={handleDatesSet}
-        eventClick={handleEventClick}
-        dateClick={handleDateClick}
-        height="auto"
-        aspectRatio={1.4}
-        fixedWeekCount={false}
-      />
-    );
-  }
 
   return (
     // `display: contents` keeps FullCalendar the direct layout child of whatever
