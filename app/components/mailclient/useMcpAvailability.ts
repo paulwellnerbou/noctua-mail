@@ -29,22 +29,29 @@ async function fetchMcpAvailability(apiFetch: ApiFetch, accountId: string) {
 export function useMcpAvailability({ activeAccountId, apiFetch }: UseMcpAvailabilityOptions) {
   const [enabledAccountId, setEnabledAccountId] = useState<string | null>(null);
 
+  // A late answer for a previously active account must not clear the flag of the current one.
+  const applyAvailability = useCallback((accountId: string, enabled: boolean) => {
+    setEnabledAccountId((current) => {
+      if (enabled) return accountId;
+      return current === accountId ? null : current;
+    });
+  }, []);
+
   const refreshMcpAvailability = useCallback(async () => {
     if (!activeAccountId) return;
-    const enabled = await fetchMcpAvailability(apiFetch, activeAccountId);
-    setEnabledAccountId(enabled ? activeAccountId : null);
-  }, [activeAccountId, apiFetch]);
+    applyAvailability(activeAccountId, await fetchMcpAvailability(apiFetch, activeAccountId));
+  }, [activeAccountId, apiFetch, applyAvailability]);
 
   useEffect(() => {
     if (!activeAccountId) return;
     let cancelled = false;
     void fetchMcpAvailability(apiFetch, activeAccountId).then((enabled) => {
-      if (!cancelled) setEnabledAccountId(enabled ? activeAccountId : null);
+      if (!cancelled) applyAvailability(activeAccountId, enabled);
     });
     return () => {
       cancelled = true;
     };
-  }, [activeAccountId, apiFetch]);
+  }, [activeAccountId, apiFetch, applyAvailability]);
 
   return {
     mcpEnabled: Boolean(activeAccountId) && enabledAccountId === activeAccountId,

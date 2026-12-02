@@ -13,7 +13,7 @@ type CopyMcpReferenceButtonProps = {
 };
 
 /** Keys match the MCP tool arguments, so a client can pass the reference through unchanged. */
-export function buildMcpMessageReference(message: Pick<Message, "id" | "accountId">) {
+function buildMcpMessageReference(message: Pick<Message, "id" | "accountId">) {
   return JSON.stringify({ accountId: message.accountId, messageId: message.id });
 }
 
