@@ -26,6 +26,7 @@ function createControlledFetch() {
   };
   const answer = async (accountId: string, hasToken: boolean) => {
     const index = pending.findIndex((entry) => entry.accountId === accountId);
+    if (index === -1) throw new Error(`No pending availability request for ${accountId}`);
     const [entry] = pending.splice(index, 1);
     await act(async () => entry.resolve(hasToken));
   };
