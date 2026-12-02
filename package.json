@@ -30,7 +30,6 @@
   },
   "dependencies": {
     "@fullcalendar/react": "^7.1.5",
-    "@fullcalendar/rrule": "^7.1.5",
     "@lexical/code-core": "^0.53.0",
     "@lexical/history": "^0.53.0",
     "@lexical/html": "^0.53.0",

@@ -18,7 +18,6 @@ import dayGridPlugin from "@fullcalendar/react/daygrid";
 import timeGridPlugin from "@fullcalendar/react/timegrid";
 import interactionPlugin from "@fullcalendar/react/interaction";
 import classicThemePlugin from "@fullcalendar/react/themes/classic";
-import rrulePlugin from "@fullcalendar/rrule";
 import "@fullcalendar/react/skeleton.css";
 import "@fullcalendar/react/themes/classic/theme.css";
 import "@fullcalendar/react/themes/classic/palette.css";
@@ -375,7 +374,7 @@ export default function CalendarView({
     return (
       <FullCalendar
         ref={calendarRef}
-        plugins={[classicThemePlugin, dayGridPlugin, rrulePlugin]}
+        plugins={[classicThemePlugin, dayGridPlugin]}
         className="calendar-root calendar-compact"
         {...CALENDAR_CLASS_OPTIONS}
         initialView="dayGridMonth"
@@ -400,7 +399,7 @@ export default function CalendarView({
     <div ref={nowFractionRef} className="calendar-now-scope" style={{ display: "contents" }}>
       <FullCalendar
         ref={calendarRef}
-        plugins={[classicThemePlugin, dayGridPlugin, timeGridPlugin, interactionPlugin, rrulePlugin]}
+        plugins={[classicThemePlugin, dayGridPlugin, timeGridPlugin, interactionPlugin]}
         className="calendar-root"
         {...CALENDAR_CLASS_OPTIONS}
         initialView={initialView}
