@@ -12,7 +12,7 @@ import TooltipIconButton from "@/app/components/TooltipIconButton";
 import AccessTokenList from "@/app/components/account-settings/AccessTokenList";
 import McpClientSetup from "@/app/components/account-settings/McpClientSetup";
 import { useAccessTokens } from "@/app/components/account-settings/useAccessTokens";
-import { useCopyToClipboard } from "@/app/components/account-settings/useCopyToClipboard";
+import { useCopyFeedback } from "@/app/components/useCopyFeedback";
 
 type Props = {
   accountId?: string;
@@ -70,7 +70,7 @@ export default function McpTabContent({
   const [customExpiresAt, setCustomExpiresAt] = useState(() =>
     toDateTimeLocalValue(Date.now() + 180 * 24 * 60 * 60 * 1000)
   );
-  const { copiedValue, copy: handleCopy } = useCopyToClipboard();
+  const { copiedKey: copiedValue, copy: handleCopy } = useCopyFeedback();
   const {
     tokens,
     createdSecret,
