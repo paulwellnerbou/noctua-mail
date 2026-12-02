@@ -1,176 +1,207 @@
-/* FullCalendar theme overrides for Noctua Mail */
-.fc {
-  --fc-border-color: var(--border);
-  --fc-daygrid-event-dot-width: 8px;
-  --fc-list-event-dot-width: 8px;
-  --fc-list-event-hover-bg-color: var(--gray-a3);
-  --fc-non-business-color: rgba(0, 0, 0, 0.04);
-  --fc-bg-event-opacity: 0.3;
-  --fc-highlight-color: var(--accent-a3);
-  --fc-today-bg-color: var(--accent-a2);
-  /* Red rather than the accent so "now" never reads as just another event. */
-  --fc-now-indicator-color: var(--red-9, #e5484d);
-  --fc-event-bg-color: var(--accent-9);
-  --fc-event-border-color: var(--accent-9);
-  --fc-event-text-color: #fff;
-  --fc-event-selected-overlay-color: rgba(0, 0, 0, 0.25);
-  --fc-more-link-bg-color: var(--gray-3);
-  --fc-more-link-text-color: var(--muted);
-  --fc-neutral-bg-color: var(--gray-2);
-  --fc-neutral-text-color: var(--muted);
-  --fc-page-bg-color: var(--surface);
-  --fc-button-text-color: var(--text);
-  --fc-button-bg-color: var(--gray-3);
-  --fc-button-border-color: var(--border);
-  --fc-button-hover-bg-color: var(--gray-4);
-  --fc-button-hover-border-color: var(--border);
-  --fc-button-active-bg-color: var(--accent-9);
-  --fc-button-active-border-color: var(--accent-9);
-  --fc-button-active-text-color: #fff;
-  --fc-small-font-size: 0.75em;
+/* FullCalendar theme overrides for Noctua Mail, on top of the classic theme.
+   FullCalendar renders only hashed class names, so the semantic classes used
+   here come from the class-name options in CalendarView. Each rule is scoped
+   to .calendar-root so it outranks the theme's single-class utilities. */
 
-  font-family: inherit;
+/* The palette declares its derived variables (e.g. --fc-classic-event from
+   --fc-classic-primary) on :root, where they resolve once; every one that has
+   to follow the app's tokens is therefore set here, not just the base ones. */
+.calendar-root {
+  --fc-classic-border: var(--border);
+  --fc-classic-strong-border: var(--border);
+  --fc-classic-small-dot-width: 8px;
+  --fc-classic-large-dot-width: 8px;
+  --fc-classic-background: var(--surface);
+  --fc-classic-foreground: var(--text);
+  --fc-classic-muted-foreground: var(--muted);
+  --fc-classic-faint-foreground: var(--gray-8);
+  --fc-classic-faint: rgba(0, 0, 0, 0.04);
+  --fc-classic-muted: var(--gray-a3);
+  --fc-classic-strong: var(--gray-3);
+  --fc-classic-highlight: var(--accent-a3);
+  --fc-classic-today: var(--accent-a2);
+  /* Red rather than the accent so "now" never reads as just another event. */
+  --fc-classic-now: var(--red-9, #e5484d);
+  --fc-classic-primary: var(--accent-9);
+  --fc-classic-primary-foreground: #fff;
+  --fc-classic-event: var(--accent-9);
+  --fc-classic-event-contrast: #fff;
+  --fc-classic-background-event-opacity: 30%;
+  --fc-classic-button: var(--gray-3);
+  --fc-classic-button-border: var(--border);
+  --fc-classic-button-strong: var(--gray-4);
+  --fc-classic-button-strong-border: var(--border);
+  --fc-classic-button-foreground: var(--text);
+  --fc-classic-button-outline: var(--accent-a6);
+
   font-size: 13px;
 }
 
-.fc .fc-col-header-cell-cushion,
-.fc .fc-daygrid-day-number {
-  color: var(--text);
-  text-decoration: none;
+.dark .calendar-root {
+  --fc-classic-faint: rgba(255, 255, 255, 0.03);
+  --fc-classic-today: rgba(184, 213, 255, 0.08);
 }
 
-.fc .fc-daygrid-day-number:hover {
-  color: var(--accent);
+/* The calendar sits on whatever pane hosts it; the palette background is only
+   for the pieces that must be opaque (popovers, event separation rings). */
+.calendar-root .calendar-view,
+.calendar-root .calendar-table-header {
+  background-color: transparent;
 }
 
-.fc .fc-toolbar-title {
+/* Toolbar */
+
+.calendar-root .calendar-toolbar-title {
   font-size: 1em;
   font-weight: 600;
-  color: var(--text);
+  line-height: inherit;
 }
 
-/* FullCalendar renders each toolbar chunk as a plain block <div>. The center
-   chunk holds prev, the <h2> title, and next; because the title is a block
-   element it would push the arrows onto their own lines. Lay the chunk out as
-   a centered inline row so the nav reads "< June 2026 >". */
-.fc .fc-toolbar-chunk {
-  display: flex;
-  align-items: center;
-}
-
-.fc .fc-button {
+.calendar-root .calendar-button {
   padding: 0.3em 0.65em;
   font-size: 0.8em;
-  border-radius: var(--radius-sm);
+  line-height: 1.5;
 }
 
-.fc .fc-button:focus {
-  box-shadow: none;
-  outline: 2px solid var(--accent-a6);
+.calendar-root .calendar-button svg {
+  width: 1.5em;
+  height: 1.5em;
 }
 
-/* The "＋ Event" create action reads as the primary toolbar button. */
-.fc .fc-addEvent-button.fc-button {
+.calendar-root .calendar-button:focus-visible {
+  outline-width: 2px;
+}
+
+.calendar-root .calendar-button-primary {
   background-color: var(--accent-9);
   border-color: var(--accent-9);
   color: var(--accent-contrast, #fff);
   font-weight: 600;
 }
 
-.fc .fc-addEvent-button.fc-button:not(:disabled):hover {
+.calendar-root .calendar-button-primary:hover {
   background-color: var(--accent-10);
   border-color: var(--accent-10);
 }
 
-.fc .fc-button-primary:not(:disabled):active,
-.fc .fc-button-primary:not(:disabled).fc-button-active {
+.calendar-root .calendar-button-selected,
+.calendar-root .calendar-button:active {
   background-color: var(--accent-9);
   border-color: var(--accent-9);
   color: #fff;
 }
 
-.fc th {
-  border-color: var(--border);
+/* Grid */
+
+.calendar-root .calendar-day-header {
+  font-size: inherit;
+  font-weight: 700;
+  line-height: inherit;
 }
 
-.fc td {
-  border-color: var(--border);
+.calendar-root .calendar-day-number {
+  font-size: inherit;
+  line-height: inherit;
 }
 
-.fc .fc-scrollgrid {
-  border-color: var(--border);
+.calendar-root .calendar-day-number:hover {
+  color: var(--accent);
 }
 
-.fc .fc-daygrid-day.fc-day-today {
-  background-color: var(--fc-today-bg-color);
+.calendar-root .calendar-slot-header {
+  font-size: inherit;
+  line-height: inherit;
+  margin-block: 0;
 }
 
-.fc .fc-event {
+.calendar-root .calendar-now-line {
+  border-top-width: 2px;
+}
+
+/* Events */
+
+.calendar-root .calendar-event {
   cursor: pointer;
   font-size: 0.75em;
 }
 
-.fc .fc-event.fc-event-caldav {
-  --fc-event-bg-color: var(--green-9);
-  --fc-event-border-color: var(--green-9);
+.calendar-root .calendar-event-inner,
+.calendar-root .calendar-event-time,
+.calendar-root .calendar-event-title {
+  font-size: inherit;
 }
 
-.fc .fc-event.fc-event-email {
-  --fc-event-bg-color: var(--accent-9);
-  --fc-event-border-color: var(--accent-9);
+.calendar-root .calendar-column-event-inner .calendar-event-time {
+  font-size: 0.75em;
 }
 
-.fc .fc-event.fc-event-local {
-  --fc-event-bg-color: var(--blue-9, #0072d6);
-  --fc-event-border-color: var(--blue-9, #0072d6);
+/* Tall timegrid events wrap their title so long subjects stay readable. */
+.calendar-root .calendar-column-event-inner .calendar-event-title {
+  white-space: normal;
 }
 
-.fc .fc-event.fc-event-sent-invite {
-  --fc-event-bg-color: var(--indigo-9, #4f46e5);
-  --fc-event-border-color: var(--indigo-9, #4f46e5);
+.calendar-root .calendar-column-event-inner-short {
+  gap: 0.2rem;
+  line-height: 1;
+  padding: 0 2px;
 }
 
-.fc .fc-event.fc-event-reminder {
-  --fc-event-bg-color: var(--gray-8, #6b7280);
-  --fc-event-border-color: var(--gray-9, #4b5563);
-  --fc-event-text-color: #fff;
+.calendar-root .calendar-column-event-inner-short .calendar-event-title {
+  font-size: 0.75em;
+  white-space: nowrap;
 }
 
-/* Participation status styles (override source type colors) */
-.fc .fc-event.fc-event-partstat-accepted {
-  --fc-event-bg-color: var(--blue-9, #0072d6);
-  --fc-event-border-color: var(--blue-9, #0072d6);
+/* Event colours go through --fc-classic-event, which the theme reads on each
+   event element, so these classes recolour just the event they sit on. */
+.calendar-root .calendar-event-caldav {
+  --fc-classic-event: var(--green-9);
 }
 
-.fc .fc-event.fc-event-partstat-tentative,
-.fc .fc-event.fc-event-partstat-needsaction {
-  --fc-event-bg-color: var(--amber-9, #f59e0b);
-  --fc-event-border-color: var(--amber-9, #f59e0b);
+.calendar-root .calendar-event-email {
+  --fc-classic-event: var(--accent-9);
 }
 
-.fc .fc-event.fc-event-partstat-declined {
-  --fc-event-bg-color: var(--red-5, #fca5a5);
-  --fc-event-border-color: var(--red-5, #fca5a5);
+.calendar-root .calendar-event-local {
+  --fc-classic-event: var(--blue-9, #0072d6);
+}
+
+.calendar-root .calendar-event-sent-invite {
+  --fc-classic-event: var(--indigo-9, #4f46e5);
+}
+
+.calendar-root .calendar-event-reminder {
+  --fc-classic-event: var(--gray-8, #6b7280);
+  --fc-classic-event-contrast: #fff;
+}
+
+/* Participation status overrides the source colour. */
+.calendar-root .calendar-event-partstat-accepted {
+  --fc-classic-event: var(--blue-9, #0072d6);
+}
+
+.calendar-root .calendar-event-partstat-tentative,
+.calendar-root .calendar-event-partstat-needsaction {
+  --fc-classic-event: var(--amber-9, #f59e0b);
+}
+
+.calendar-root .calendar-event-partstat-declined {
+  --fc-classic-event: var(--red-5, #fca5a5);
   opacity: 0.75;
 }
 
-.fc .fc-event.fc-event-partstat-declined .fc-event-title {
+.calendar-root .calendar-event-partstat-declined .calendar-event-title {
   text-decoration: line-through;
-}
-
-.fc .fc-timegrid-now-indicator-line {
-  border-width: 2px 0 0;
 }
 
 /* Month cells have no time axis, so "now" is marked across today's cell at the
    fraction of the day set on --noctua-now-day-fraction by CalendarView — hence
-   the .fc-now-scope gate, which only that component's wrapper carries. The mark
-   runs along the cell edges rather than straight through: month chips are
-   transparent, so a line crossing them strikes through their titles — which
-   already means "declined" here — and repainting them opaque would have to
-   guess at whatever the calendar happens to be sitting on. */
-.fc-now-scope .fc-dayGridMonth-view .fc-daygrid-day.fc-day-today .fc-daygrid-day-bg::after,
-.fc-now-scope .fc-dayGridMonth-view .fc-daygrid-day.fc-day-today .fc-daygrid-day-bg::before {
+   the .calendar-now-scope gate, which only that component's wrapper carries.
+   The mark runs along the cell edges rather than straight through: month chips
+   are transparent, so a line crossing them strikes through their titles —
+   which already means "declined" here — and repainting them opaque would have
+   to guess at whatever the calendar happens to be sitting on. */
+.calendar-now-scope .calendar-month-view .calendar-day-today::after,
+.calendar-now-scope .calendar-month-view .calendar-day-today::before {
   content: "";
   pointer-events: none;
   position: absolute;
@@ -180,60 +211,27 @@
 
 /* Arrow head at the day's left edge, as in the timegrid views. Chip titles
    start well right of this, so it never lands on text. */
-.fc-now-scope .fc-dayGridMonth-view .fc-daygrid-day.fc-day-today .fc-daygrid-day-bg::before {
+.calendar-now-scope .calendar-month-view .calendar-day-today::before {
   border: 4px solid transparent;
-  border-left: 5px solid var(--fc-now-indicator-color);
+  border-left: 5px solid var(--fc-classic-now);
   left: 0;
   margin-top: -3px;
 }
 
-.fc-now-scope .fc-dayGridMonth-view .fc-daygrid-day.fc-day-today .fc-daygrid-day-bg::after {
-  border-top: 2px solid var(--fc-now-indicator-color);
+.calendar-now-scope .calendar-month-view .calendar-day-today::after {
+  border-top: 2px solid var(--fc-classic-now);
   right: 0;
   width: 16px;
 }
 
 /* Reserve the strip the mark's right-hand end runs in. */
-.fc-now-scope .fc-dayGridMonth-view .fc-daygrid-day.fc-day-today .fc-daygrid-event-harness {
-  margin-right: 20px;
-}
-
-.fc .fc-timegrid-event-short .fc-event-main {
-  padding: 0 2px;
-}
-
-.fc .fc-timegrid-event-short .fc-event-main-frame {
-  align-items: center;
-  gap: 0.2rem;
-}
-
-.fc .fc-timegrid-event-short .fc-event-title-container {
-  align-items: center;
-  display: flex;
-  min-width: 0;
-}
-
-.fc .fc-timegrid-event-short .fc-event-time,
-.fc .fc-timegrid-event-short .fc-event-title {
-  display: block;
-  line-height: 1;
-  margin-bottom: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.calendar-now-scope .calendar-month-view .calendar-day-today .calendar-event {
+  margin-inline-end: 20px;
 }
 
 /* Compact mode */
-.fc-compact .fc-toolbar {
-  display: none;
-}
-
-.fc-compact .fc-daygrid-day-number {
+.calendar-compact .calendar-day-number {
   font-size: 0.7em;
+  margin: 0;
   padding: 2px 4px;
-}
-
-.dark .fc {
-  --fc-non-business-color: rgba(255, 255, 255, 0.03);
-  --fc-today-bg-color: rgba(184, 213, 255, 0.08);
 }

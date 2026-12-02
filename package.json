@@ -29,12 +29,8 @@
     "desktop:build": "bash build-scripts/build-desktop.sh"
   },
   "dependencies": {
-    "@fullcalendar/core": "^6.1.22",
-    "@fullcalendar/daygrid": "^6.1.22",
-    "@fullcalendar/interaction": "^6.1.22",
-    "@fullcalendar/react": "^6.1.22",
-    "@fullcalendar/rrule": "^6.1.22",
-    "@fullcalendar/timegrid": "^6.1.22",
+    "@fullcalendar/react": "^7.1.5",
+    "@fullcalendar/rrule": "^7.1.5",
     "@lexical/code-core": "^0.53.0",
     "@lexical/history": "^0.53.0",
     "@lexical/html": "^0.53.0",
@@ -71,6 +67,7 @@
     "remark-rehype": "^11.1.2",
     "rrule": "^2.8.1",
     "sanitize-html": "^2.18.2",
+    "temporal-polyfill": "^1.0.9",
     "tsdav": "^2.5.2",
     "turndown": "^7.2.5",
     "unified": "^11.0.5",
