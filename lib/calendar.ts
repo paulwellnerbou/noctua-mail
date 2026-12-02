@@ -7,6 +7,7 @@ import {
   toCalendarTimeZoneWallDate
 } from "./calendarTimezones";
 import { buildDerivedCalendarEventUid } from "./calendarEventUids";
+import { splitIcsContentLine } from "./icsContentLine";
 import { formatAccountIntl } from "./dateFormatting";
 
 export type CalendarEventPreview = {
@@ -89,13 +90,11 @@ function unfoldLines(input: string) {
 }
 
 function parseContentLine(line: string): ParsedLine | null {
-  const separator = line.indexOf(":");
-  if (separator < 0) return null;
-  const key = line.slice(0, separator);
-  const value = line.slice(separator + 1);
-  const [name, ...paramParts] = key.split(";");
+  const parts = splitIcsContentLine(line);
+  if (!parts) return null;
+  const { name, value } = parts;
   const params: Record<string, string> = {};
-  paramParts.forEach((part) => {
+  parts.params.forEach((part) => {
     const eq = part.indexOf("=");
     if (eq < 0) {
       params[part.trim().toUpperCase()] = "";
@@ -320,8 +319,19 @@ function parseCalendarDate(
   };
 }
 
+// A parameter value's only escapes are the caret ones of RFC 6868. Stored
+// invitations also carry names written with text escapes, so `\\` and `\,`
+// are undone too; any other backslash is part of the name.
+function decodeIcsParamText(value: string) {
+  return value
+    .replace(/\\([\\,])/g, "$1")
+    .replace(/\^([n'^])/g, (_match, code: string) =>
+      code === "n" ? "\n" : code === "'" ? '"' : "^"
+    );
+}
+
 function parseOrganizer(value: string, params: Record<string, string>) {
-  const name = decodeIcsText(params.CN ?? "").trim();
+  const name = decodeIcsParamText(params.CN ?? "").trim();
   if (name) return name;
   const normalized = value.replace(/^mailto:/i, "").trim();
   return decodeIcsText(normalized);
@@ -355,7 +365,7 @@ function parseBooleanParam(value?: string) {
 }
 
 function parseAttendee(value: string, params: Record<string, string>): CalendarAttendeePreview {
-  const name = decodeIcsText(params.CN ?? "").trim() || undefined;
+  const name = decodeIcsParamText(params.CN ?? "").trim() || undefined;
   return {
     name,
     email: parseCalendarEmailAddress(value),

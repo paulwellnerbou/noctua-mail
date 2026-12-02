@@ -6,7 +6,6 @@ import {
   isJSONRPCError,
   isJSONRPCRequest,
   isJSONRPCResponse,
-  type EmbeddedResource,
   type JSONRPCMessage,
   type MessageExtraInfo,
   type RequestId
@@ -30,6 +29,8 @@ import {
   type DraftCreateMode
 } from "@/lib/drafts";
 import { loadAttachmentData } from "@/lib/mail/attachmentData";
+import { registerCalendarTools } from "@/lib/mcpCalendar";
+import { ACCOUNT_ID_ARG, buildToolResult } from "@/lib/mcpToolHelpers";
 import { applyFlagMutationsToMessage } from "@/lib/messageFlagMutation";
 import {
   addThreadTopic,
@@ -88,10 +89,6 @@ type MessageListResult = {
   pageSize?: number;
   mode: "folder" | "search" | "related" | "thread-related";
   relatedSubject?: string;
-};
-
-const ACCOUNT_ID_ARG = {
-  accountId: z.string().trim().optional()
 };
 
 const LIST_MESSAGES_BY_FOLDER_SCHEMA = {
@@ -449,17 +446,6 @@ function buildSummary(result: MessageListResult) {
           ? "related search"
           : "thread-related search";
   return [`Returned ${result.items.length} messages from ${mode}.`, total, page].filter(Boolean).join(" ");
-}
-
-function buildToolResult(
-  summary: string,
-  structuredContent: Record<string, unknown>,
-  resources: EmbeddedResource[] = []
-) {
-  return {
-    content: [{ type: "text" as const, text: summary }, ...resources],
-    structuredContent
-  };
 }
 
 function formatFolderListContent(folders: Folder[]) {
@@ -1312,6 +1298,15 @@ export async function executeMcpHttpRequest(params: {
       return buildToolResult(`Cleared To-Do state from message ${messageId}.`, result);
     }
   );
+
+  registerCalendarTools(server, async (requestedAccountId) => {
+    const ctx = await resolveAccountContext(context, requestedAccountId);
+    const userId = ctx.authInfo?.extra?.["userId"] as string | undefined;
+    if (!userId) {
+      throw new Error("User identity not available in token.");
+    }
+    return { accountId: ctx.accountId, account: ctx.account, userId };
+  });
 
   const transport = new StatelessJsonResponseTransport({
     authInfo: params.authInfo,

@@ -142,13 +142,18 @@ export {
 } from "./db/users";
 
 export {
+  deleteCalendarFeedToken,
   deleteMcpToken,
+  getCalendarFeedTokenByHash,
   getMcpTokenByHash,
+  insertCalendarFeedToken,
   insertMcpToken,
+  listCalendarFeedTokens,
   listMcpTokens,
+  touchCalendarFeedTokenLastUsed,
   touchMcpTokenLastUsed,
   type StoredMcpTokenRecord
-} from "./db/mcpTokens";
+} from "./db/accessTokens";
 
 export {
   claimInviteCode,

@@ -48,6 +48,17 @@ describe("extractCalendarIcsUid", () => {
     expect(extractCalendarIcsUid(ics)).toBe("evt-folded");
   });
 
+  it("reads past a quoted parameter that holds a colon", () => {
+    const ics = buildIcs([
+      'METHOD;X-NOTE="a:b":REQUEST',
+      "BEGIN:VEVENT",
+      'UID;X-NOTE="a:b;c":evt-1',
+      "END:VEVENT"
+    ]);
+    expect(extractCalendarIcsUid(ics)).toBe("evt-1");
+    expect(extractCalendarIcsMethod(ics)).toBe("REQUEST");
+  });
+
   it("returns an empty string when no UID exists", () => {
     expect(extractCalendarIcsUid(buildIcs(["METHOD:REQUEST"]))).toBe("");
   });

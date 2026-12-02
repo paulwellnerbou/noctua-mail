@@ -6,28 +6,9 @@ import type {
 } from "./data";
 import { collectCalendarInviteMutationGroups } from "./calendarInviteProcessing";
 import { findCalendarAttendeeForEmail } from "./calendarParticipation";
+import { escapeIcsText, foldLine, toIcsParamText } from "./caldav/icsSerializer";
 
 const REPLYABLE_PARTSTAT = new Set<CalendarParticipationStatus>(["ACCEPTED", "DECLINED", "TENTATIVE"]);
-
-function escapeIcsText(value: string) {
-  return value
-    .replace(/\\/g, "\\\\")
-    .replace(/;/g, "\\;")
-    .replace(/,/g, "\\,")
-    .replace(/\n/g, "\\n");
-}
-
-function foldLine(line: string): string {
-  if (line.length <= 75) return line;
-  const chunks: string[] = [];
-  chunks.push(line.slice(0, 75));
-  let index = 75;
-  while (index < line.length) {
-    chunks.push(` ${line.slice(index, index + 74)}`);
-    index += 74;
-  }
-  return chunks.join("\r\n");
-}
 
 function formatUtcDateTime(value: Date) {
   return `${value.getUTCFullYear()}${String(value.getUTCMonth() + 1).padStart(2, "0")}${String(value.getUTCDate()).padStart(2, "0")}T${String(value.getUTCHours()).padStart(2, "0")}${String(value.getUTCMinutes()).padStart(2, "0")}${String(value.getUTCSeconds()).padStart(2, "0")}Z`;
@@ -113,7 +94,7 @@ export function buildCalendarReplyPayload(
       : `DTSTART:${formatEventDate(dtstartAtMs, false)}`,
     `SUMMARY:${escapeIcsText(summary)}`,
     `ORGANIZER:mailto:${organizerEmail}`,
-    `ATTENDEE;CN=${escapeIcsText(attendee?.name?.trim() || account.name || attendeeEmail)};PARTSTAT=${partstat};RSVP=FALSE:mailto:${attendeeEmail}`
+    `ATTENDEE;CN=${toIcsParamText(attendee?.name?.trim() || account.name || attendeeEmail)};PARTSTAT=${partstat};RSVP=FALSE:mailto:${attendeeEmail}`
   ];
   if (occurrenceStartAtMs !== undefined) {
     lines.push(

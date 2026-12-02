@@ -80,3 +80,10 @@ export function buildDerivedCalendarEventUid(input: DerivedCalendarEventUidInput
   ].join("|");
   return `noctua-derived-${hashIdentity(identity).toString(16).padStart(14, "0")}`;
 }
+
+export function generateCalendarEventId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `cal-${crypto.randomUUID()}`;
+  }
+  return `cal-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}

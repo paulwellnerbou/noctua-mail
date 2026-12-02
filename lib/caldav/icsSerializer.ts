@@ -4,25 +4,137 @@ import {
   mergeCalendarParticipation,
   resolveCalendarParticipationFromPreview
 } from "@/lib/calendarParticipation";
+import { generateCalendarEventId } from "@/lib/calendarEventUids";
+import { splitIcsContentLine } from "@/lib/icsContentLine";
+import {
+  isValidCalendarTimeZone,
+  resolveCalendarTimeZoneId,
+  toCalendarTimeZoneWallDate
+} from "@/lib/calendarTimezones";
 
-function formatIcsDate(ms: number, allDay: boolean, timezone?: string): string {
-  const date = new Date(ms);
+export const ICS_PRODID = "PRODID:-//Noctua Mail//Calendar//EN";
+
+const pad2 = (value: number) => String(value).padStart(2, "0");
+
+function formatIcsDay(date: Date): string {
+  return `${date.getUTCFullYear()}${pad2(date.getUTCMonth() + 1)}${pad2(date.getUTCDate())}`;
+}
+
+function formatIcsDayTime(date: Date): string {
+  return `${formatIcsDay(date)}T${pad2(date.getUTCHours())}${pad2(date.getUTCMinutes())}${pad2(date.getUTCSeconds())}`;
+}
+
+export function icsUtcStamp(date: Date): string {
+  return `${formatIcsDayTime(date)}Z`;
+}
+
+type IcsDateForm = { param: string; format: (ms: number) => string };
+
+/**
+ * What to do with a zone name the runtime cannot resolve: "keep" it when the
+ * surrounding ICS defines it in a VTIMEZONE, write "utc" when nothing does.
+ * A name no TZID parameter can hold is written as "utc" either way.
+ */
+type UnresolvedZone = "keep" | "utc";
+
+const UTC_DATE_FORM: IcsDateForm = { param: "", format: (ms) => icsUtcStamp(new Date(ms)) };
+
+// The ICS parser reads a time in a zone it cannot resolve as process-local
+// time, so the same components give back the wall time the source wrote.
+function formatIcsProcessLocalDayTime(date: Date): string {
+  return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}T${pad2(date.getHours())}${pad2(date.getMinutes())}${pad2(date.getSeconds())}`;
+}
+
+// RFC 5545 has no escape inside a parameter value: a backslash is literal,
+// and a double quote or control character cannot be written at all.
+const ICS_PARAM_UNWRITABLE = /["\u0000-\u0008\u000A-\u001F\u007F]/;
+
+function quoteIcsParamValue(value: string): string {
+  return /[,:;]/.test(value) ? `"${value}"` : value;
+}
+
+/** An identifier as a parameter value: written exactly, or not at all. */
+function toIcsParamValue(value: string): string | null {
+  return ICS_PARAM_UNWRITABLE.test(value) ? null : quoteIcsParamValue(value);
+}
+
+/**
+ * Free text such as a display name as a parameter value. It need not survive
+ * exactly, so what a parameter value cannot hold is replaced. Names read from
+ * an invitation can hold a line break, which would end the content line.
+ * A caret is doubled because RFC 6868 readers take it as an escape; the
+ * escapes it offers for a quote and a line break are left unused, since a
+ * reader without RFC 6868 would show them as written.
+ */
+export function toIcsParamText(value: string): string {
+  return quoteIcsParamValue(
+    value
+      .replace(/\^/g, "^^")
+      .replace(new RegExp(ICS_PARAM_UNWRITABLE, "g"), (character) =>
+        character === '"' ? "'" : " "
+      )
+  );
+}
+
+/**
+ * Value-type parameter and formatter shared by an event's date properties:
+ * `VALUE=DATE` for all-day events, `TZID=` with the wall time in that zone
+ * for zoned ones, plain UTC otherwise.
+ */
+function resolveIcsDateForm(
+  allDay: boolean,
+  timezone: string | undefined,
+  unresolvedZone: UnresolvedZone
+): IcsDateForm {
   if (allDay) {
-    const y = date.getUTCFullYear();
-    const m = String(date.getUTCMonth() + 1).padStart(2, "0");
-    const d = String(date.getUTCDate()).padStart(2, "0");
-    return `${y}${m}${d}`;
+    return { param: ";VALUE=DATE", format: (ms) => formatIcsDay(new Date(ms)) };
   }
-  const y = date.getUTCFullYear();
-  const mo = String(date.getUTCMonth() + 1).padStart(2, "0");
-  const dy = String(date.getUTCDate()).padStart(2, "0");
-  const h = String(date.getUTCHours()).padStart(2, "0");
-  const mi = String(date.getUTCMinutes()).padStart(2, "0");
-  const s = String(date.getUTCSeconds()).padStart(2, "0");
-  if (timezone) {
-    return `TZID=${timezone}:${y}${mo}${dy}T${h}${mi}${s}`;
+  const zone = resolveCalendarTimeZoneId(timezone);
+  if (zone && isValidCalendarTimeZone(zone)) {
+    // A "Z" time needs no zone definition, a TZID=UTC one would.
+    if (/^(etc\/)?utc$/i.test(zone)) return UTC_DATE_FORM;
+    return {
+      param: `;TZID=${zone}`,
+      format: (ms) => formatIcsDayTime(toCalendarTimeZoneWallDate(new Date(ms), zone))
+    };
   }
-  return `${y}${mo}${dy}T${h}${mi}${s}Z`;
+  const unresolved = timezone?.trim();
+  const tzid = unresolved && unresolvedZone === "keep" ? toIcsParamValue(unresolved) : null;
+  if (tzid) {
+    return {
+      param: `;TZID=${tzid}`,
+      format: (ms) => formatIcsProcessLocalDayTime(new Date(ms))
+    };
+  }
+  return UTC_DATE_FORM;
+}
+
+function buildIcsDtLine(
+  name: "DTSTART" | "DTEND",
+  ms: number,
+  allDay: boolean,
+  tz: string | undefined,
+  unresolvedZone: UnresolvedZone
+): string {
+  const form = resolveIcsDateForm(allDay, tz, unresolvedZone);
+  return `${name}${form.param}:${form.format(ms)}`;
+}
+
+/**
+ * Build an RDATE/EXDATE line that carries the same value-type parameters as
+ * the event's DTSTART, so the listed occurrences resolve to the same instants
+ * the server stored. A bare `RDATE:`/`EXDATE:` would drop these and shift
+ * which occurrence is added/excluded.
+ */
+function buildIcsDateListLine(
+  name: "RDATE" | "EXDATE",
+  values: number[],
+  allDay: boolean,
+  tz: string | undefined,
+  unresolvedZone: UnresolvedZone
+): string {
+  const form = resolveIcsDateForm(allDay, tz, unresolvedZone);
+  return `${name}${form.param}:${values.map(form.format).join(",")}`;
 }
 
 export function escapeIcsText(value: string): string {
@@ -30,85 +142,54 @@ export function escapeIcsText(value: string): string {
     .replace(/\\/g, "\\\\")
     .replace(/;/g, "\\;")
     .replace(/,/g, "\\,")
-    .replace(/\n/g, "\\n");
+    // A bare CR would end the content line early.
+    .replace(/\r\n?|\n/g, "\\n");
+}
+
+const ICS_LINE_OCTETS = 75;
+
+function utf8Octets(codePoint: number) {
+  if (codePoint < 0x80) return 1;
+  if (codePoint < 0x800) return 2;
+  return codePoint < 0x10000 ? 3 : 4;
 }
 
 /**
- * Build an RDATE/EXDATE line that carries the same value-type parameters as
- * the event's DTSTART — `VALUE=DATE` for all-day events, `TZID=` for
- * timezone-based recurrences — so the listed occurrences resolve to the same
- * instants the server stored. A bare `RDATE:`/`EXDATE:` would drop these and
- * shift which occurrence is added/excluded.
+ * Fold a content line the RFC 5545 way: at most 75 octets per line, the
+ * continuation marked by a leading space, and never inside a character.
  */
-function buildIcsDateListLine(
-  name: "RDATE" | "EXDATE",
-  values: number[],
-  allDay: boolean,
-  tz?: string
-): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  // Bare value (no inline param) so a single TZID/VALUE prefix covers the whole
-  // comma-separated list. Uses UTC components to match DTSTART's emission here.
-  const value = (ms: number) => {
-    const d = new Date(ms);
-    const ymd = `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}`;
-    if (allDay) return ymd;
-    const dt = `${ymd}T${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
-    return tz ? dt : `${dt}Z`;
-  };
-  const joined = values.map(value).join(",");
-  if (allDay) return `${name};VALUE=DATE:${joined}`;
-  if (tz) return `${name};TZID=${tz}:${joined}`;
-  return `${name}:${joined}`;
-}
-
 export function foldLine(line: string): string {
-  if (line.length <= 75) return line;
   const chunks: string[] = [];
-  chunks.push(line.slice(0, 75));
-  let i = 75;
-  while (i < line.length) {
-    chunks.push(" " + line.slice(i, i + 74));
-    i += 74;
+  let chunk = "";
+  let octets = 0;
+  for (const character of line) {
+    const size = utf8Octets(character.codePointAt(0) ?? 0);
+    if (octets + size > ICS_LINE_OCTETS) {
+      chunks.push(chunk);
+      chunk = " ";
+      octets = 1;
+    }
+    chunk += character;
+    octets += size;
   }
+  chunks.push(chunk);
   return chunks.join("\r\n");
 }
 
-export function calendarEventToIcs(event: CalendarEvent): string {
+/**
+ * The VEVENT's property lines for an event serialized on its own. ORGANIZER
+ * is left to the caller: it is stored as a display name, not as an address.
+ */
+export function buildVeventPropertyLines(event: CalendarEvent, stamp: Date): string[] {
   const lines: string[] = [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//Noctua Mail//Calendar//EN",
-    "BEGIN:VEVENT",
-    `UID:${event.eventUid}`
+    `UID:${event.eventUid}`,
+    `DTSTAMP:${icsUtcStamp(stamp)}`,
+    buildIcsDtLine("DTSTART", event.startAtMs, event.allDay, event.startTimezone, "utc")
   ];
-
-  const now = new Date();
-  const dtstamp = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, "0")}${String(now.getUTCDate()).padStart(2, "0")}T${String(now.getUTCHours()).padStart(2, "0")}${String(now.getUTCMinutes()).padStart(2, "0")}${String(now.getUTCSeconds()).padStart(2, "0")}Z`;
-  lines.push(`DTSTAMP:${dtstamp}`);
-
-  const dtstart = formatIcsDate(event.startAtMs, event.allDay, event.startTimezone);
-  if (event.allDay) {
-    lines.push(`DTSTART;VALUE=DATE:${dtstart}`);
-  } else if (event.startTimezone) {
-    lines.push(`DTSTART;${dtstart}`);
-  } else {
-    lines.push(`DTSTART:${dtstart}`);
-  }
-
   if (event.endAtMs != null) {
-    const dtend = formatIcsDate(event.endAtMs, event.allDay, event.endTimezone);
-    if (event.allDay) {
-      lines.push(`DTEND;VALUE=DATE:${dtend}`);
-    } else if (event.endTimezone) {
-      lines.push(`DTEND;${dtend}`);
-    } else {
-      lines.push(`DTEND:${dtend}`);
-    }
+    lines.push(buildIcsDtLine("DTEND", event.endAtMs, event.allDay, event.endTimezone, "utc"));
   }
-
   lines.push(`SUMMARY:${escapeIcsText(event.summary)}`);
-
   if (event.description) {
     lines.push(`DESCRIPTION:${escapeIcsText(event.description)}`);
   }
@@ -118,19 +199,29 @@ export function calendarEventToIcs(event: CalendarEvent): string {
   if (event.status) {
     lines.push(`STATUS:${event.status.toUpperCase()}`);
   }
-  if (event.organizer) {
-    lines.push(`ORGANIZER:${escapeIcsText(event.organizer)}`);
-  }
   if (event.recurrenceRule) {
     lines.push(`RRULE:${event.recurrenceRule}`);
   }
   if (event.recurrenceDates && event.recurrenceDates.length > 0) {
-    lines.push(buildIcsDateListLine("RDATE", event.recurrenceDates, event.allDay, event.startTimezone));
+    lines.push(buildIcsDateListLine("RDATE", event.recurrenceDates, event.allDay, event.startTimezone, "utc"));
   }
   if (event.excludedDates && event.excludedDates.length > 0) {
-    lines.push(buildIcsDateListLine("EXDATE", event.excludedDates, event.allDay, event.startTimezone));
+    lines.push(buildIcsDateListLine("EXDATE", event.excludedDates, event.allDay, event.startTimezone, "utc"));
   }
+  return lines;
+}
 
+export function calendarEventToIcs(event: CalendarEvent): string {
+  const lines: string[] = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    ICS_PRODID,
+    "BEGIN:VEVENT",
+    ...buildVeventPropertyLines(event, new Date())
+  ];
+  if (event.organizer) {
+    lines.push(`ORGANIZER:${escapeIcsText(event.organizer)}`);
+  }
   lines.push("END:VEVENT");
   lines.push("END:VCALENDAR");
 
@@ -154,13 +245,12 @@ function icsPropName(line: string): string {
   return match ? match[1].trim().toUpperCase() : "";
 }
 
-function icsComponentName(line: string): string {
-  return (line.split(":")[1] ?? "").trim().toUpperCase();
+function icsLineValue(line: string): string {
+  return (splitIcsContentLine(line)?.value ?? "").trim();
 }
 
-function icsUtcStamp(date: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${date.getUTCFullYear()}${p(date.getUTCMonth() + 1)}${p(date.getUTCDate())}T${p(date.getUTCHours())}${p(date.getUTCMinutes())}${p(date.getUTCSeconds())}Z`;
+function icsComponentName(line: string): string {
+  return icsLineValue(line).toUpperCase();
 }
 
 function parseIcsUtcDate(value: string): number | undefined {
@@ -179,7 +269,7 @@ export function parseIcsLastModified(ics: string): number | undefined {
   const pick = (name: string) => {
     const line = scope.find((l) => icsPropName(l) === name);
     if (!line) return undefined;
-    return parseIcsUtcDate(line.slice(line.indexOf(":") + 1).trim());
+    return parseIcsUtcDate(icsLineValue(line));
   };
   return pick("LAST-MODIFIED") ?? pick("DTSTAMP");
 }
@@ -210,31 +300,22 @@ function findMasterVeventRange(lines: string[]): { start: number; end: number } 
   return null;
 }
 
-function buildIcsDtLine(name: "DTSTART" | "DTEND", ms: number, allDay: boolean, tz?: string): string {
-  const formatted = formatIcsDate(ms, allDay, tz);
-  if (allDay) return `${name};VALUE=DATE:${formatted}`;
-  if (tz) return `${name};${formatted}`;
-  return `${name}:${formatted}`;
-}
-
 /** Set PARTSTAT on the ATTENDEE line that belongs to `email`, leaving others as-is. */
 function normalizeCalAddress(value: string): string {
   return value.trim().replace(/^mailto:/i, "").toLowerCase();
 }
 
 function patchAttendeePartstat(line: string, email: string, partstat: string): string {
-  const colon = line.indexOf(":");
-  if (colon === -1) return line;
-  const head = line.slice(0, colon);
-  const value = line.slice(colon + 1);
+  const parts = splitIcsContentLine(line);
+  if (!parts) return line;
+  const { name, params, value } = parts;
   // Exact address match (after dropping the mailto: scheme) so an attendee
   // whose address merely contains the user's email isn't mis-targeted.
   if (normalizeCalAddress(value) !== normalizeCalAddress(email)) return line;
-  const params = head.split(";");
-  const idx = params.findIndex((p, k) => k > 0 && p.toUpperCase().startsWith("PARTSTAT="));
+  const idx = params.findIndex((p) => p.toUpperCase().startsWith("PARTSTAT="));
   if (idx >= 0) params[idx] = `PARTSTAT=${partstat}`;
   else params.push(`PARTSTAT=${partstat}`);
-  return `${params.join(";")}:${value}`;
+  return `${[name, ...params].join(";")}:${value}`;
 }
 
 /**
@@ -291,20 +372,20 @@ export function patchIcsForEvent(rawIcs: string | undefined, event: CalendarEven
   setProp("STATUS", event.status, (v) => `STATUS:${v.toUpperCase()}`);
 
   removeProp("DTSTART");
-  additions.push(buildIcsDtLine("DTSTART", event.startAtMs, event.allDay, event.startTimezone));
+  additions.push(buildIcsDtLine("DTSTART", event.startAtMs, event.allDay, event.startTimezone, "keep"));
   removeProp("DTEND");
   if (event.endAtMs != null) {
-    additions.push(buildIcsDtLine("DTEND", event.endAtMs, event.allDay, event.endTimezone));
+    additions.push(buildIcsDtLine("DTEND", event.endAtMs, event.allDay, event.endTimezone, "keep"));
   }
 
   setProp("RRULE", event.recurrenceRule, (v) => `RRULE:${v}`);
   removeProp("RDATE");
   if (event.recurrenceDates?.length) {
-    additions.push(buildIcsDateListLine("RDATE", event.recurrenceDates, event.allDay, event.startTimezone));
+    additions.push(buildIcsDateListLine("RDATE", event.recurrenceDates, event.allDay, event.startTimezone, "keep"));
   }
   removeProp("EXDATE");
   if (event.excludedDates?.length) {
-    additions.push(buildIcsDateListLine("EXDATE", event.excludedDates, event.allDay, event.startTimezone));
+    additions.push(buildIcsDateListLine("EXDATE", event.excludedDates, event.allDay, event.startTimezone, "keep"));
   }
 
   if (event.myAttendeeEmail && event.myPartstat) {
@@ -319,7 +400,7 @@ export function patchIcsForEvent(rawIcs: string | undefined, event: CalendarEven
   const tlSeq = topLevelFlags(body);
   const currentSeq = body
     .filter((l, i) => tlSeq[i] && icsPropName(l) === "SEQUENCE")
-    .map((l) => parseInt(l.slice(l.indexOf(":") + 1).trim(), 10))
+    .map((l) => parseInt(icsLineValue(l), 10))
     .filter((n) => Number.isFinite(n));
   removeProp("SEQUENCE");
   additions.push(`SEQUENCE:${(currentSeq.length ? Math.max(...currentSeq) : 0) + 1}`);
@@ -354,23 +435,16 @@ export function calendarPreviewToDbEvent(
     accountEmail?: string;
   }
 ): CalendarEvent {
-  function generateId() {
-    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-      return `cal-${crypto.randomUUID()}`;
-    }
-    return `cal-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  }
-
   const now = Date.now();
   const participation = mergeCalendarParticipation(
     undefined,
     resolveCalendarParticipationFromPreview(preview, extra?.accountEmail)
   );
   return {
-    id: generateId(),
+    id: generateCalendarEventId(),
     accountId,
     calendarId: extra?.calendarId,
-    eventUid: preview.uid?.trim() || generateId(),
+    eventUid: preview.uid?.trim() || generateCalendarEventId(),
     summary: preview.summary?.trim() || "Untitled Event",
     description: preview.description?.trim() || undefined,
     location: preview.location?.trim() || undefined,
