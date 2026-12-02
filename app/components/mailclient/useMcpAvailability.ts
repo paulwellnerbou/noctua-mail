@@ -27,34 +27,29 @@ async function fetchMcpAvailability(apiFetch: ApiFetch, accountId: string) {
 
 /** MCP counts as enabled for an account while it has at least one unexpired token. */
 export function useMcpAvailability({ activeAccountId, apiFetch }: UseMcpAvailabilityOptions) {
-  const [enabledAccountId, setEnabledAccountId] = useState<string | null>(null);
+  // Keyed by account, so an answer that arrives after an account switch only updates its own account.
+  const [availabilityByAccount, setAvailabilityByAccount] = useState<Record<string, boolean>>({});
 
-  // A late answer for a previously active account must not clear the flag of the current one.
-  const applyAvailability = useCallback((accountId: string, enabled: boolean) => {
-    setEnabledAccountId((current) => {
-      if (enabled) return accountId;
-      return current === accountId ? null : current;
-    });
+  const storeAvailability = useCallback((accountId: string, enabled: boolean) => {
+    setAvailabilityByAccount((current) =>
+      current[accountId] === enabled ? current : { ...current, [accountId]: enabled }
+    );
   }, []);
 
   const refreshMcpAvailability = useCallback(async () => {
     if (!activeAccountId) return;
-    applyAvailability(activeAccountId, await fetchMcpAvailability(apiFetch, activeAccountId));
-  }, [activeAccountId, apiFetch, applyAvailability]);
+    storeAvailability(activeAccountId, await fetchMcpAvailability(apiFetch, activeAccountId));
+  }, [activeAccountId, apiFetch, storeAvailability]);
 
   useEffect(() => {
     if (!activeAccountId) return;
-    let cancelled = false;
-    void fetchMcpAvailability(apiFetch, activeAccountId).then((enabled) => {
-      if (!cancelled) applyAvailability(activeAccountId, enabled);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeAccountId, apiFetch, applyAvailability]);
+    void fetchMcpAvailability(apiFetch, activeAccountId).then((enabled) =>
+      storeAvailability(activeAccountId, enabled)
+    );
+  }, [activeAccountId, apiFetch, storeAvailability]);
 
   return {
-    mcpEnabled: Boolean(activeAccountId) && enabledAccountId === activeAccountId,
+    mcpEnabled: Boolean(activeAccountId) && availabilityByAccount[activeAccountId] === true,
     refreshMcpAvailability
   };
 }

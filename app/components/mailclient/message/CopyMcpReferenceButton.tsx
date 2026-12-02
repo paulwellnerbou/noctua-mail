@@ -12,7 +12,7 @@ type CopyMcpReferenceButtonProps = {
   iconSize: number;
 };
 
-/** Keys match the MCP tool arguments, so a client can pass the reference through unchanged. */
+/** Keys match the single-message MCP tool arguments (`flag_message`, `create_draft_message`, …). */
 function buildMcpMessageReference(message: Pick<Message, "id" | "accountId">) {
   return JSON.stringify({ accountId: message.accountId, messageId: message.id });
 }
