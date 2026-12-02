@@ -175,6 +175,7 @@ import { useSyncController } from "./mailclient/useSyncController";
 import { registerRecentLocalDraftSave } from "./mailclient/recentLocalDraftSaves";
 import { useTopics } from "./mailclient/useTopics";
 import { useRecipientAliases } from "./mailclient/useRecipientAliases";
+import { useMcpAvailability } from "./mailclient/useMcpAvailability";
 import { useAccountController } from "./mailclient/useAccountController";
 import ThreadJsonModal from "./mailclient/message/ThreadJsonModal";
 import {
@@ -420,6 +421,7 @@ export default function MailClient({
     recipientAliases,
     setRecipientAliases
   } = useRecipientAliases({ activeAccountId, apiFetch });
+  const { mcpEnabled, refreshMcpAvailability } = useMcpAvailability({ activeAccountId, apiFetch });
   const activeTopicSearchMode = useMemo(() => parseSimpleTopicSearchMode(query), [query]);
   const activeTopicId = activeTopicSearchMode?.topicId ?? null;
   const activeTopic = useMemo(
@@ -3664,7 +3666,8 @@ export default function MailClient({
     isTrashFolder,
     handleSendDraft,
     iconSize,
-    origin
+    origin,
+    origin === "thread" && mcpEnabled
   );
 
   const renderMessageMenu = (
@@ -5745,7 +5748,10 @@ export default function MailClient({
           isOpen={manageOpen}
           manageTab={manageTab}
           isExistingAccount={isExistingAccount}
-          onClose={() => setManageOpen(false)}
+          onClose={() => {
+            setManageOpen(false);
+            void refreshMcpAvailability();
+          }}
           onTabChange={setManageTab}
           onSave={manageTab === "account" ? saveAccount : saveAccountSettings}
           onDelete={() => deleteAccount(editingAccount.id)}

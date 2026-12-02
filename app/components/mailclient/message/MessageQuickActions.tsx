@@ -3,6 +3,7 @@ import { Edit3, Forward, Reply, ReplyAll, Search, Send, Trash2 } from "lucide-re
 import type { Message } from "@/lib/data";
 import { hasSendableRecipients } from "../utils/messageHelpers";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
+import CopyMcpReferenceButton from "./CopyMcpReferenceButton";
 
 type ComposeMode = "new" | "reply" | "replyAll" | "forward" | "edit" | "editAsNew";
 type MessageQuickAction =
@@ -26,6 +27,7 @@ type MessageQuickActionsProps = {
   onShowRelated: (message: Message) => void;
   onSendDraft?: (message: Message) => void | Promise<void>;
   isTrashFolder: (folderId?: string) => boolean;
+  showMcpReference?: boolean;
 };
 
 export default function MessageQuickActions({
@@ -39,12 +41,16 @@ export default function MessageQuickActions({
   handleDeleteMessage,
   onShowRelated,
   onSendDraft,
-  isTrashFolder
+  isTrashFolder,
+  showMcpReference = false
 }: MessageQuickActionsProps) {
   const allowThreadDeletion = origin !== "thread";
   const buttonSize = origin === "thread" ? "2" : "1";
   const isVisible = (action: MessageQuickAction, defaultValue = true) =>
     actionVisibility?.[action] ?? defaultValue;
+  const mcpReferenceButton = showMcpReference ? (
+    <CopyMcpReferenceButton message={message} size={buttonSize} iconSize={iconSize} />
+  ) : null;
 
   if (isDraft) {
     const canSendDraft = hasSendableRecipients(message);
@@ -95,6 +101,7 @@ export default function MessageQuickActions({
             <Search size={iconSize} />
           </TooltipIconButton>
         ) : null}
+        {mcpReferenceButton}
         {isVisible("delete") ? (
           <TooltipIconButton
             size={buttonSize}
@@ -177,6 +184,7 @@ export default function MessageQuickActions({
           <Search size={iconSize} />
         </TooltipIconButton>
       ) : null}
+      {mcpReferenceButton}
       {isVisible("delete") ? (
         <TooltipIconButton
           size={buttonSize}

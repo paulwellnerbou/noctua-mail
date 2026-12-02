@@ -18,7 +18,8 @@ export const renderQuickActions = (
   isTrashFolder: (folderId?: string | null) => boolean,
   handleSendDraft?: (msg: Message) => Promise<void>,
   iconSize = 12,
-  origin: "list" | "thread" | "table" = "list"
+  origin: "list" | "thread" | "table" = "list",
+  showMcpReference = false
 ) => (
   <MessageQuickActions
     message={message}
@@ -31,6 +32,7 @@ export const renderQuickActions = (
     onShowRelated={handleShowRelated}
     onSendDraft={handleSendDraft}
     isTrashFolder={isTrashFolder as any}
+    showMcpReference={showMcpReference}
   />
 );
 
