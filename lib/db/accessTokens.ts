@@ -36,6 +36,23 @@ async function listAccessTokens(table: AccessTokenTable, accountId: string) {
   return rows.map(mapAccessTokenRow);
 }
 
+async function listActiveAccessTokensCreatedByUser(
+  table: AccessTokenTable,
+  userId: string,
+  now: number
+) {
+  const db = await getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, accountId, createdByUserId, label, tokenSuffix, createdAt, expiresAt, lastUsedAt
+       FROM ${table}
+       WHERE createdByUserId = ? AND (expiresAt IS NULL OR expiresAt >= ?)
+       ORDER BY createdAt DESC, id ASC`
+    )
+    .all(userId, now) as StoredAccessTokenRow[];
+  return rows.map(mapAccessTokenRow);
+}
+
 async function getAccessTokenByHash(
   table: AccessTokenTable,
   tokenHash: string
@@ -105,6 +122,21 @@ async function deleteAccessToken(
   });
 }
 
+async function deleteAccessTokenCreatedByUser(
+  table: AccessTokenTable,
+  operation: string,
+  userId: string,
+  tokenId: string
+) {
+  return withDbWriteRetry(operation, async () => {
+    const db = await getDb();
+    const result = db
+      .prepare(`DELETE FROM ${table} WHERE createdByUserId = ? AND id = ?`)
+      .run(userId, tokenId) as { changes?: number };
+    return Number(result?.changes ?? 0) > 0;
+  });
+}
+
 async function touchAccessTokenLastUsed(
   table: AccessTokenTable,
   operation: string,
@@ -121,6 +153,10 @@ export async function listMcpTokens(accountId: string) {
   return listAccessTokens("mcp_tokens", accountId);
 }
 
+export async function listActiveMcpTokensCreatedByUser(userId: string, now = Date.now()) {
+  return listActiveAccessTokensCreatedByUser("mcp_tokens", userId, now);
+}
+
 export async function getMcpTokenByHash(tokenHash: string): Promise<StoredMcpTokenRecord | null> {
   return getAccessTokenByHash("mcp_tokens", tokenHash);
 }
@@ -131,6 +167,15 @@ export async function insertMcpToken(params: InsertAccessTokenParams) {
 
 export async function deleteMcpToken(accountId: string, tokenId: string) {
   return deleteAccessToken("mcp_tokens", "deleteMcpToken", accountId, tokenId);
+}
+
+export async function deleteMcpTokenCreatedByUser(userId: string, tokenId: string) {
+  return deleteAccessTokenCreatedByUser(
+    "mcp_tokens",
+    "deleteMcpTokenCreatedByUser",
+    userId,
+    tokenId
+  );
 }
 
 export async function touchMcpTokenLastUsed(tokenId: string, lastUsedAt = Date.now()) {

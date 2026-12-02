@@ -16,6 +16,15 @@ export function parseAccessTokenLabel(value: unknown): string | NextResponse {
   return label;
 }
 
+export async function readTokenIdParam(
+  params: Promise<Record<string, string | string[] | undefined>>
+): Promise<string | NextResponse> {
+  const { tokenId: rawTokenId } = await params;
+  const tokenId = typeof rawTokenId === "string" ? rawTokenId.trim() : "";
+  if (!tokenId) return errorResponse("Missing tokenId", 400);
+  return tokenId;
+}
+
 export async function listAccessTokensResponse(
   request: Request,
   { params }: AccountRouteParams,
@@ -38,9 +47,8 @@ export async function deleteAccessTokenResponse(
   const context = await requireAccountContext(request, accountId);
   if (context instanceof NextResponse) return context;
 
-  const { tokenId: rawTokenId } = await params;
-  const tokenId = typeof rawTokenId === "string" ? rawTokenId.trim() : "";
-  if (!tokenId) return errorResponse("Missing tokenId", 400);
+  const tokenId = await readTokenIdParam(params);
+  if (tokenId instanceof NextResponse) return tokenId;
 
   const deleted = await deleteToken(context.accountId, tokenId);
   if (!deleted) return errorResponse(notFoundMessage, 404);

@@ -61,6 +61,13 @@ export async function listMcpTokens(...args: Parameters<ServerDbModule["listMcpT
   return db.listMcpTokens(...args);
 }
 
+export async function listActiveMcpTokensCreatedByUser(
+  ...args: Parameters<ServerDbModule["listActiveMcpTokensCreatedByUser"]>
+) {
+  const db = await loadServerDb();
+  return db.listActiveMcpTokensCreatedByUser(...args);
+}
+
 export async function resolveThreadingForAccountMessages<T extends ResolveThreadingMessage>(
   accountId: string,
   messages: readonly T[]
@@ -88,9 +95,11 @@ export async function listThreadMessages(
   return db.listThreadMessages(...args);
 }
 
-export async function deleteMcpToken(...args: Parameters<ServerDbModule["deleteMcpToken"]>) {
+export async function deleteMcpTokenCreatedByUser(
+  ...args: Parameters<ServerDbModule["deleteMcpTokenCreatedByUser"]>
+) {
   const db = await loadServerDb();
-  return db.deleteMcpToken(...args);
+  return db.deleteMcpTokenCreatedByUser(...args);
 }
 
 export async function touchMcpTokenLastUsed(

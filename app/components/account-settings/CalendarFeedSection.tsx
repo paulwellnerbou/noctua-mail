@@ -8,7 +8,7 @@ import {
   buildAccountCalendarFeedTokensPath,
   buildCalendarFeedUrls
 } from "@/lib/accountApiPaths";
-import type { AccountDateFormat } from "@/lib/data";
+import type { AccessTokenMetadata, AccountDateFormat } from "@/lib/data";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
 import AccessTokenList from "@/app/components/account-settings/AccessTokenList";
 import Field from "@/app/components/account-settings/Field";
@@ -23,6 +23,9 @@ type Props = {
 };
 
 const FEED_LINK_NOUN = { singular: "calendar feed link", plural: "calendar feed links" };
+
+const buildFeedLinkPath = (token: AccessTokenMetadata) =>
+  buildAccountCalendarFeedTokenPath(token.accountId, token.id);
 
 export default function CalendarFeedSection({
   accountId,
@@ -39,7 +42,8 @@ export default function CalendarFeedSection({
       enabled: isActive,
       request,
       listPath: buildAccountCalendarFeedTokensPath,
-      itemPath: buildAccountCalendarFeedTokenPath,
+      createPath: buildAccountCalendarFeedTokensPath,
+      itemPath: buildFeedLinkPath,
       noun: FEED_LINK_NOUN
     });
   const createdFeed = useMemo(
@@ -135,7 +139,7 @@ export default function CalendarFeedSection({
         deletingId={deletingId}
         showExpiry={false}
         accountDateFormat={accountDateFormat}
-        onDelete={(tokenId) => void remove(tokenId)}
+        onDelete={(token) => void remove(token)}
       />
 
       {error && (

@@ -4,10 +4,11 @@ import { useCallback, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Box, Button, Card, Flex, Select, Text, TextField } from "@radix-ui/themes";
 import {
-  buildAccountMcpTokenPath,
-  buildAccountMcpTokensPath
+  buildAccountMcpTokensPath,
+  buildMcpTokenPath,
+  buildMcpTokensPath
 } from "@/lib/accountApiPaths";
-import type { AccountDateFormat } from "@/lib/data";
+import type { AccountDateFormat, AccountLabeledAccessTokenMetadata } from "@/lib/data";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
 import AccessTokenList from "@/app/components/account-settings/AccessTokenList";
 import McpClientSetup from "@/app/components/account-settings/McpClientSetup";
@@ -24,6 +25,9 @@ type Props = {
 };
 
 const MCP_TOKEN_NOUN = { singular: "MCP token", plural: "MCP tokens" };
+
+const buildListedMcpTokenPath = (token: AccountLabeledAccessTokenMetadata) =>
+  buildMcpTokenPath(token.id);
 
 const EXPIRY_PRESETS = [
   { value: "30d", label: "30 days" },
@@ -81,12 +85,14 @@ export default function McpTabContent({
     setError,
     create,
     remove
-  } = useAccessTokens({
+  } = useAccessTokens<AccountLabeledAccessTokenMetadata>({
     accountId,
     enabled: isActive && isExistingAccount,
     request,
-    listPath: buildAccountMcpTokensPath,
-    itemPath: buildAccountMcpTokenPath,
+    // Listed across all the user's accounts; created for this account only.
+    listPath: buildMcpTokensPath,
+    createPath: buildAccountMcpTokensPath,
+    itemPath: buildListedMcpTokenPath,
     noun: MCP_TOKEN_NOUN
   });
   const serverUrl = useMemo(() => {
@@ -221,13 +227,13 @@ export default function McpTabContent({
           <AccessTokenList
             title="Active tokens"
             loadingText="Loading MCP tokens..."
-            emptyText="No MCP tokens created for this account."
+            emptyText="No active MCP tokens."
             suffixLabel="Token ending in"
             tokens={tokens}
             loading={loading}
             deletingId={deletingId}
             accountDateFormat={accountDateFormat}
-            onDelete={(tokenId) => void remove(tokenId)}
+            onDelete={(token) => void remove(token)}
           />
         </Box>
 

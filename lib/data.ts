@@ -224,6 +224,11 @@ export type AccessTokenMetadata = {
 
 export type McpTokenMetadata = AccessTokenMetadata;
 
+/** A token listed outside its account's own settings, so it names that account. */
+export type AccountLabeledAccessTokenMetadata = AccessTokenMetadata & {
+  accountEmail: string;
+};
+
 export type McpTokenCreatePayload = {
   label: string;
   expiresAt: number | null;
