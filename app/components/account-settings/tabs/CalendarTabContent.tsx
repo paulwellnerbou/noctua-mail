@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Badge, Button, Callout, Flex, Grid, Select, Text, TextField } from "@radix-ui/themes";
 import { CheckCircle, Info, XCircle } from "lucide-react";
+import CalendarFeedSection from "@/app/components/account-settings/CalendarFeedSection";
 import Field from "@/app/components/account-settings/Field";
 import PasswordField from "@/app/components/PasswordField";
 import type { Account, CaldavConfig } from "@/lib/data";
@@ -41,8 +42,10 @@ function groupTimeZonesByRegion(zones: string[]) {
 
 type Props = {
   editingAccount: Account;
+  isActive: boolean;
   isExistingAccount: boolean;
   canSave: boolean;
+  apiFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   onUpdateAccount: (next: Account) => void;
   onClose: () => void;
   onSave: () => void;
@@ -50,8 +53,10 @@ type Props = {
 
 export default function CalendarTabContent({
   editingAccount,
+  isActive,
   isExistingAccount,
   canSave,
+  apiFetch,
   onUpdateAccount,
   onClose,
   onSave
@@ -285,6 +290,15 @@ export default function CalendarTabContent({
             </Callout.Text>
           </Callout.Root>
         </Flex>
+
+        {isExistingAccount && (
+          <CalendarFeedSection
+            accountId={editingAccount.id}
+            isActive={isActive}
+            accountDateFormat={editingAccount.settings?.appearance?.dateFormat}
+            apiFetch={apiFetch}
+          />
+        )}
       </Flex>
 
       <Flex

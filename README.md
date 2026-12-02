@@ -41,6 +41,7 @@ Built-in **Model Context Protocol (MCP)** support lets AI clients work with your
 - **Search and retrieval tools** – Query messages, folders, topics, and mailing list aliases
 - **AI-friendly schemas** – Discover tool inputs and outputs through MCP `tools/list`
 - **Actionable workflows** – Create drafts and use mailbox data from external AI assistants without scraping the UI
+- **Calendar tools** – List and read events (recurring ones expanded per occurrence), create events, edit events that were created manually or over MCP, and schedule or remove reminders. Events from email invites stay read-only, and no tool answers an invitation or sends mail
 
 ### 🧵 Thread View Across Folders
 Unified conversation threading that works **across all folders**. Whether emails are in Inbox, Sent, or any other folder, Noctua Mail intelligently groups them into cohesive threads. Collapse and expand conversations with ease, maintaining context no matter where messages are stored.
@@ -57,6 +58,14 @@ Schedule reminders directly from ICS invites and get desktop/system notification
 - **Recurring invite support** – Reminder timing follows recurring event rules (`RRULE` + exceptions)
 - **Automatic invite update handling** – Reminder records are updated/removed when invite updates or cancellations arrive
 - **Offline-aware delivery** – PWA/service worker delivery with local cache and due-lookback handling
+
+### 📅 Calendar Feed (WebCal)
+Subscribe to an account's calendar from Apple Calendar, Google Calendar, Thunderbird or any other app that reads iCalendar feeds:
+- **Read-only ICS feed** – All events of the account, including recurring series and all-day events
+- **Secret links** – Create one link per app or device in Account Settings → Calendar; each is offered as a `webcal://` link and as a plain URL
+- **Revocable** – Deleting a link stops the feed for that app; only a hash of the link's token is stored, so a link is shown once
+
+Anyone who has a link can read the calendar, so treat it like a password.
 
 ### ✍️ Markdown Composing
 Write emails in **Markdown** with a dedicated compose mode and send them as fully rendered HTML (with plain-text fallback), while preserving clean markdown source in drafts.

@@ -5,7 +5,7 @@ import next from "eslint-config-next/core-web-vitals";
 //
 // The DB layer is organized as the top-level barrel `lib/db.ts` plus
 // subtrees under `lib/db/` (`connection`, `schema`, `rowParsers`,
-// `accounts`, `folders`, `inviteCodes`, `mcpTokens`, `users`, `threads`,
+// `accounts`, `folders`, `inviteCodes`, `accessTokens`, `users`, `threads`,
 // `topics`, `categories`, `messages/`, `calendar/`). These rules enforce
 // the layering invariants:
 //

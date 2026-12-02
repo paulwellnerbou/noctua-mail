@@ -2,12 +2,19 @@ import crypto from "crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Account } from "./data";
 import { cacheSessionCredentials } from "./credentials";
-import { getAccountById, getMcpTokenByHash, touchMcpTokenLastUsed } from "./serverDb";
+import {
+  getAccountById,
+  getCalendarFeedTokenByHash,
+  getMcpTokenByHash,
+  touchCalendarFeedTokenLastUsed,
+  touchMcpTokenLastUsed
+} from "./serverDb";
 import { shouldIncludeSessionCredentials } from "./secret";
 
 const SESSION_KEY = process.env.SESSION_SEAL_KEY ?? "";
 const SESSION_COOKIE = "noctua_session";
 const MCP_TOKEN_PREFIX = "mcp_";
+const CALENDAR_FEED_TOKEN_PREFIX = "cal_";
 const NEVER_EXPIRES_AT_SECONDS = 253402300799;
 const SESSION_TTL_SECONDS = (() => {
   const raw = process.env.SESSION_TTL_SECONDS ?? "86400";
@@ -326,4 +333,33 @@ export async function requireMcpAccountContext(request?: Request | null) {
     accountId: session.accountId,
     account: mergeAccountCredentials(storedAccount, session)
   };
+}
+
+/**
+ * A calendar feed token is opaque: calendar apps can only send the feed URL,
+ * so it travels in the path and must not carry mailbox credentials the way an
+ * MCP token does.
+ */
+export function createCalendarFeedToken() {
+  const rawToken = `${CALENDAR_FEED_TOKEN_PREFIX}${crypto.randomBytes(32).toString("base64url")}`;
+  return {
+    rawToken,
+    tokenHash: hashOpaqueToken(rawToken),
+    tokenSuffix: rawToken.slice(-8)
+  };
+}
+
+export async function resolveCalendarFeedAccount(rawToken: string | null | undefined) {
+  if (!rawToken?.startsWith(CALENDAR_FEED_TOKEN_PREFIX)) return null;
+
+  const tokenRecord = await getCalendarFeedTokenByHash(hashOpaqueToken(rawToken));
+  if (!tokenRecord) return null;
+  if (tokenRecord.expiresAt != null && tokenRecord.expiresAt < Date.now()) return null;
+
+  const account = await getAccountById(tokenRecord.accountId);
+  if (!account) return null;
+
+  void touchCalendarFeedTokenLastUsed(tokenRecord.id).catch(() => {});
+
+  return { tokenRecord, account };
 }

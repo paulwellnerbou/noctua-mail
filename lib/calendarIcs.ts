@@ -1,16 +1,21 @@
+import { splitIcsContentLine } from "./icsContentLine";
+
 export function normalizeCalendarIcsLineEndings(value: string) {
   return value.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
+export function unfoldCalendarIcs(rawSource: string) {
+  return normalizeCalendarIcsLineEndings(rawSource).replace(/\n[ \t]/g, "");
+}
+
 function unfoldCalendarIcsLines(rawSource: string) {
-  return normalizeCalendarIcsLineEndings(rawSource).replace(/\n[ \t]/g, "").split("\n");
+  return unfoldCalendarIcs(rawSource).split("\n");
 }
 
 function parseCalendarIcsLine(line: string) {
-  const sep = line.indexOf(":");
-  if (sep < 0) return null;
-  const name = line.slice(0, sep).split(";")[0].trim().toUpperCase();
-  return { name, value: line.slice(sep + 1).trim() };
+  const parts = splitIcsContentLine(line);
+  if (!parts) return null;
+  return { name: parts.name.trim().toUpperCase(), value: parts.value.trim() };
 }
 
 export function extractCalendarIcsUid(rawSource: string) {

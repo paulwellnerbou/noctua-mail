@@ -132,3 +132,94 @@ export async function getAttachmentIds(
   const db = await loadServerDb();
   return db.getAttachmentIds(...args);
 }
+
+export async function listCalendarFeedTokens(
+  ...args: Parameters<ServerDbModule["listCalendarFeedTokens"]>
+) {
+  const db = await loadServerDb();
+  return db.listCalendarFeedTokens(...args);
+}
+
+export async function getCalendarFeedTokenByHash(
+  ...args: Parameters<ServerDbModule["getCalendarFeedTokenByHash"]>
+) {
+  const db = await loadServerDb();
+  return db.getCalendarFeedTokenByHash(...args);
+}
+
+export async function insertCalendarFeedToken(
+  ...args: Parameters<ServerDbModule["insertCalendarFeedToken"]>
+) {
+  const db = await loadServerDb();
+  return db.insertCalendarFeedToken(...args);
+}
+
+export async function deleteCalendarFeedToken(
+  ...args: Parameters<ServerDbModule["deleteCalendarFeedToken"]>
+) {
+  const db = await loadServerDb();
+  return db.deleteCalendarFeedToken(...args);
+}
+
+export async function touchCalendarFeedTokenLastUsed(
+  ...args: Parameters<ServerDbModule["touchCalendarFeedTokenLastUsed"]>
+) {
+  const db = await loadServerDb();
+  return db.touchCalendarFeedTokenLastUsed(...args);
+}
+
+export async function listCalendarEvents(
+  ...args: Parameters<ServerDbModule["listCalendarEvents"]>
+) {
+  const db = await loadServerDb();
+  return db.listCalendarEvents(...args);
+}
+
+export async function getCalendarEventById(
+  ...args: Parameters<ServerDbModule["getCalendarEventById"]>
+) {
+  const db = await loadServerDb();
+  return db.getCalendarEventById(...args);
+}
+
+export async function getCalendarEventByUid(
+  ...args: Parameters<ServerDbModule["getCalendarEventByUid"]>
+) {
+  const db = await loadServerDb();
+  return db.getCalendarEventByUid(...args);
+}
+
+export async function upsertCalendarEvent(
+  ...args: Parameters<ServerDbModule["upsertCalendarEvent"]>
+) {
+  const db = await loadServerDb();
+  return db.upsertCalendarEvent(...args);
+}
+
+export async function listCalendarReminders(
+  ...args: Parameters<ServerDbModule["listCalendarReminders"]>
+) {
+  const db = await loadServerDb();
+  return db.listCalendarReminders(...args);
+}
+
+export async function upsertCalendarReminder(
+  ...args: Parameters<ServerDbModule["upsertCalendarReminder"]>
+) {
+  const db = await loadServerDb();
+  return db.upsertCalendarReminder(...args);
+}
+
+export async function deleteCalendarReminderById(
+  ...args: Parameters<ServerDbModule["deleteCalendarReminderById"]>
+) {
+  const db = await loadServerDb();
+  return db.deleteCalendarReminderById(...args);
+}
+
+export async function rescheduleCalendarRemindersByEventUid(
+  ...args: Parameters<ServerDbModule["rescheduleCalendarRemindersByEventUid"]>
+) {
+  const db = await loadServerDb();
+  return db.rescheduleCalendarRemindersByEventUid(...args);
+}

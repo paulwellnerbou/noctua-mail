@@ -1,9 +1,5 @@
 import { NextResponse } from "next/server";
-import {
-  getCalendarEventById,
-  rescheduleCalendarRemindersByEventUid,
-  upsertCalendarEvent
-} from "@/lib/db";
+import { getCalendarEventById } from "@/lib/db";
 import {
   getAccountIdFromParams,
   requireAccountContext,
@@ -12,6 +8,7 @@ import {
 import type { CalendarEvent } from "@/lib/data";
 import { toFiniteNumber, toPositiveNumberArray } from "@/app/api/_helpers/numberParsing";
 import { deleteCalendarEventAndRelatedData } from "@/lib/calendarEventDeletion";
+import { saveCalendarEventUpdate } from "@/lib/calendarEventMutations";
 
 /**
  * Compute the write-back dirty flag after a local edit: stamp the change time
@@ -119,21 +116,7 @@ export async function PUT(request: Request, { params }: Params) {
   };
 
   try {
-    await upsertCalendarEvent(accountId, updated);
-    if (updated.eventUid.trim()) {
-      await rescheduleCalendarRemindersByEventUid(accountId, updated.eventUid, {
-        eventTitle: updated.summary,
-        eventLocation: updated.location,
-        eventDescription: updated.description,
-        startTimezone: updated.startTimezone,
-        recurrenceRule: updated.recurrenceRule,
-        recurrenceDates: updated.recurrenceDates,
-        excludedDates: updated.excludedDates,
-        eventStartAtMs: updated.startAtMs,
-        eventEndAtMs: updated.endAtMs,
-        messageId: updated.messageId
-      });
-    }
+    await saveCalendarEventUpdate(accountId, updated);
     return NextResponse.json({ ok: true, event: updated });
   } catch (err) {
     console.error("[calendar/events/[eventId]] PUT error:", err);

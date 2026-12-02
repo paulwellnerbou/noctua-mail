@@ -306,11 +306,13 @@ export default function AccountSettingsModal({
             <Tabs.Content value="calendar" style={{ flex: "1 1 auto", minHeight: 0, overflow: "hidden" }}>
               <CalendarTabContent
                 editingAccount={localAccount}
+                isActive={manageTab === "calendar"}
                 isExistingAccount={isExistingAccount}
                 onUpdateAccount={setLocalAccount}
                 onClose={onClose}
                 onSave={handleSave}
                 canSave={canSaveCalendarTab}
+                apiFetch={apiFetch}
               />
             </Tabs.Content>
 

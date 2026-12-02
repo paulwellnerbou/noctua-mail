@@ -3,7 +3,7 @@ import type { Account, CalendarEvent, CalendarParticipationStatus } from "@/lib/
 import type { ComposeInvitePayload } from "@/lib/composeInvite";
 import { splitRecipientEntries } from "@/lib/recipientLists";
 import { buildCalendarIcsFilename } from "@/lib/calendarIcs";
-import { escapeIcsText, foldLine } from "@/lib/caldav/icsSerializer";
+import { escapeIcsText, foldLine, toIcsParamText } from "@/lib/caldav/icsSerializer";
 
 type InviteAttendee = {
   email: string;
@@ -161,10 +161,10 @@ function buildInviteIcs(params: {
   if (invite.recurrenceRule?.trim()) {
     lines.push(`RRULE:${invite.recurrenceRule.trim().replace(/[\r\n]/g, "")}`);
   }
-  lines.push(`ORGANIZER;CN=${escapeIcsText(account.name?.trim() || account.email)}:mailto:${account.email}`);
+  lines.push(`ORGANIZER;CN=${toIcsParamText(account.name?.trim() || account.email)}:mailto:${account.email}`);
   attendees.forEach((attendee) => {
     const params = [
-      `CN=${escapeIcsText(attendee.name?.trim() || attendee.email)}`,
+      `CN=${toIcsParamText(attendee.name?.trim() || attendee.email)}`,
       `ROLE=${attendee.role}`,
       `PARTSTAT=${attendee.partstat ?? "NEEDS-ACTION"}`,
       `RSVP=${attendee.rsvp === false ? "FALSE" : "TRUE"}`

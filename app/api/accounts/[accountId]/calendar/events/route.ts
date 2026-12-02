@@ -14,13 +14,7 @@ import type { CalendarEvent, CalendarEventSourceType } from "@/lib/data";
 import { toFiniteNumber, toPositiveNumberArray } from "@/app/api/_helpers/numberParsing";
 import { deleteCalendarEventAndRelatedData } from "@/lib/calendarEventDeletion";
 import { buildCalendarEventEmailSnapshotFromMessageId } from "@/lib/calendarEventEmailSnapshot.server";
-
-function generateId() {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `cal-${crypto.randomUUID()}`;
-  }
-  return `cal-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
+import { generateCalendarEventId } from "@/lib/calendarEventUids";
 
 export async function GET(request: Request, { params }: AccountRouteParams) {
   const { searchParams } = new URL(request.url);
@@ -74,7 +68,7 @@ export async function POST(request: Request, { params }: AccountRouteParams) {
   const now = Date.now();
   const isNew = !body?.id?.trim();
   const existingId = body?.id?.trim() ?? "";
-  const eventUid = body?.eventUid?.trim() || generateId();
+  const eventUid = body?.eventUid?.trim() || generateCalendarEventId();
 
   // `existingId` is the calendar_events row id (reused as `event.id` below),
   // so the lookup must be by-id. Using getCalendarEventByUid here would
@@ -88,7 +82,7 @@ export async function POST(request: Request, { params }: AccountRouteParams) {
       : null;
 
   const event: CalendarEvent = {
-    id: existingId || generateId(),
+    id: existingId || generateCalendarEventId(),
     accountId,
     calendarId: body?.calendarId?.trim() || undefined,
     eventUid,
