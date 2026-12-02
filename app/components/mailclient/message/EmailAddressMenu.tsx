@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Copy, PenLine, Search } from "lucide-react";
 import { DropdownMenu } from "@radix-ui/themes";
 import menuStyles from "./MessageMenu.module.css";
 import styles from "./EmailAddressMenu.module.css";
 import { formatAddress } from "../utils/parseAddressList";
+import { useCopyFeedback } from "@/app/components/useCopyFeedback";
 
 export type EmailAddressMenuAction = "with" | "from" | "to";
 
@@ -20,33 +20,11 @@ export default function EmailAddressMenu({
   onSearchByAddress,
   onComposeTo
 }: EmailAddressMenuProps) {
-  const [copiedItem, setCopiedItem] = useState<"full" | "email" | null>(null);
-  const resetTimer = useRef<number | null>(null);
-
-  useEffect(
-    () => () => {
-      if (resetTimer.current !== null) window.clearTimeout(resetTimer.current);
-    },
-    []
-  );
+  const { copiedKey: copiedItem, copy } = useCopyFeedback();
 
   const label = displayName || email;
   const tooltip = displayName ? `${displayName} <${email}>` : email;
   const fullAddress = formatAddress(displayName, email);
-
-  const handleCopy = async (item: "full" | "email", value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedItem(item);
-      if (resetTimer.current !== null) window.clearTimeout(resetTimer.current);
-      resetTimer.current = window.setTimeout(() => {
-        setCopiedItem(null);
-        resetTimer.current = null;
-      }, 1200);
-    } catch {
-      // ignore
-    }
-  };
 
   return (
     <DropdownMenu.Root>
@@ -99,7 +77,7 @@ export default function EmailAddressMenu({
           <DropdownMenu.Item
             onSelect={(event) => {
               event.preventDefault();
-              handleCopy("full", fullAddress);
+              void copy(fullAddress, "full");
             }}
           >
             <span className={menuStyles.menuIcon}>
@@ -113,7 +91,7 @@ export default function EmailAddressMenu({
         <DropdownMenu.Item
           onSelect={(event) => {
             event.preventDefault();
-            handleCopy("email", email);
+            void copy(email, "email");
           }}
         >
           <span className={menuStyles.menuIcon}>

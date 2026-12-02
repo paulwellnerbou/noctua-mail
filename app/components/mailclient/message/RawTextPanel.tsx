@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import styles from "./RawTextPanel.module.css";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
+import { useCopyFeedback } from "@/app/components/useCopyFeedback";
 
 type RawTextField = {
   label: string;
@@ -33,16 +33,8 @@ export default function RawTextPanel({
   preClassName,
   constrainHeight = true
 }: RawTextPanelProps) {
-  const [copyOk, setCopyOk] = useState(false);
-  const resetTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (resetTimerRef.current !== null) {
-        window.clearTimeout(resetTimerRef.current);
-      }
-    };
-  }, []);
+  const { copiedKey, copy } = useCopyFeedback();
+  const copyOk = copiedKey !== null;
 
   const hasCopyText = (copyText ?? "").trim().length > 0;
   const displayText = text || emptyText;
@@ -70,21 +62,9 @@ export default function RawTextPanel({
         size="1"
         variant="surface"
         className={joinClassNames(styles.copyButton, copyOk && styles.copyOk)}
-        onClick={async () => {
+        onClick={() => {
           if (!hasCopyText) return;
-          try {
-            await navigator.clipboard.writeText(copyText ?? "");
-            setCopyOk(true);
-            if (resetTimerRef.current !== null) {
-              window.clearTimeout(resetTimerRef.current);
-            }
-            resetTimerRef.current = window.setTimeout(() => {
-              setCopyOk(false);
-              resetTimerRef.current = null;
-            }, 1200);
-          } catch {
-            // ignore
-          }
+          void copy(copyText ?? "");
         }}
         tooltip={copyLabel}
         disabled={!hasCopyText}

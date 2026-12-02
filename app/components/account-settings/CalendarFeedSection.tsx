@@ -13,7 +13,7 @@ import TooltipIconButton from "@/app/components/TooltipIconButton";
 import AccessTokenList from "@/app/components/account-settings/AccessTokenList";
 import Field from "@/app/components/account-settings/Field";
 import { useAccessTokens } from "@/app/components/account-settings/useAccessTokens";
-import { useCopyToClipboard } from "@/app/components/account-settings/useCopyToClipboard";
+import { useCopyFeedback } from "@/app/components/useCopyFeedback";
 
 type Props = {
   accountId: string;
@@ -32,7 +32,7 @@ export default function CalendarFeedSection({
 }: Props) {
   const request = apiFetch ?? fetch;
   const [label, setLabel] = useState("");
-  const { copiedValue, copy } = useCopyToClipboard();
+  const { copiedKey: copiedValue, copy } = useCopyFeedback();
   const { tokens, createdSecret, loading, creating, deletingId, error, create, remove } =
     useAccessTokens({
       accountId,
