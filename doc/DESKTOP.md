@@ -40,6 +40,8 @@ Desktop-specific vars are injected automatically by the Rust shell **in the pack
 
 Both modes set these automatically — the packaged app via the Rust sidecar, dev mode via the `desktop:dev-server` script that `bun run desktop:dev` starts.
 
+The packaged app also sets `IMAP_SECRET_KEY` (encrypts the stored passwords) and `SESSION_SEAL_KEY` (seals session cookies). It creates both on first launch and keeps them in `server-keys.json` in the data directory. The stored passwords can only be decrypted with that file, so back it up together with the data. Dev mode reads the two keys from `.env.local`.
+
 Frontend detection (`isDesktop()` in `lib/desktop.ts`) uses `window.__TAURI_INTERNALS__` and works automatically in both dev and packaged.
 
 ## Data storage

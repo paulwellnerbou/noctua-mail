@@ -7,9 +7,14 @@ use tauri::Manager;
 // Sidecar types and imports are only needed in release builds.
 // In dev mode (`tauri dev`) Tauri loads devUrl directly — no sidecar is spawned.
 #[cfg(not(debug_assertions))]
-use std::net::TcpListener;
+use std::{fs, io::Write, net::TcpListener, path::Path};
 #[cfg(not(debug_assertions))]
 use tauri_plugin_shell::{process::CommandChild, ShellExt};
+
+// Only the release-only server start-up calls getrandom; this reference keeps
+// dev builds from reporting the dependency as unused.
+#[cfg(debug_assertions)]
+use getrandom as _;
 
 /// Holds the Bun sidecar process so it stays alive for the duration of the app.
 #[cfg(not(debug_assertions))]
@@ -18,6 +23,99 @@ struct ServerProcess(Mutex<Option<CommandChild>>);
 /// Stores the sidecar server port so that the `open_detached_window` command
 /// can resolve app-relative URLs to absolute `http://127.0.0.1:{port}/…` URLs.
 struct ServerPort(Mutex<Option<u16>>);
+
+/// Keys the server needs to encrypt stored mail passwords and to seal session
+/// cookies. A hosted server takes them from its environment; the desktop app
+/// has no such environment, so every installation creates its own.
+#[cfg(not(debug_assertions))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerKeys {
+    imap_secret_key: String,
+    session_seal_key: String,
+}
+
+#[cfg(not(debug_assertions))]
+const SERVER_KEYS_FILE: &str = "server-keys.json";
+
+/// 32 random bytes, hex-encoded so they can be passed as an environment variable.
+#[cfg(not(debug_assertions))]
+fn random_key() -> Result<String, getrandom::Error> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+#[cfg(not(debug_assertions))]
+fn is_server_key(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// `None` when there is no key file yet. Keys of any other shape than
+/// `random_key` produces are rejected: the server would answer an empty
+/// session key by sealing cookies with its fixed development key.
+#[cfg(not(debug_assertions))]
+fn read_server_keys(path: &Path) -> Result<Option<ServerKeys>, Box<dyn std::error::Error>> {
+    let contents = match fs::read(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let keys: ServerKeys = serde_json::from_slice(&contents)?;
+    if !is_server_key(&keys.imap_secret_key) || !is_server_key(&keys.session_seal_key) {
+        return Err(format!("{} does not hold two 64-character hex keys", path.display()).into());
+    }
+    Ok(Some(keys))
+}
+
+/// Reads this installation's keys, creating them on first launch. A key file
+/// that exists but cannot be read is an error, never a reason to create new
+/// keys: the passwords already stored can only be decrypted with the old ones.
+#[cfg(not(debug_assertions))]
+fn load_or_create_server_keys(data_dir: &Path) -> Result<ServerKeys, Box<dyn std::error::Error>> {
+    let path = data_dir.join(SERVER_KEYS_FILE);
+    if let Some(keys) = read_server_keys(&path)? {
+        return Ok(keys);
+    }
+
+    let keys = ServerKeys {
+        imap_secret_key: random_key()?,
+        session_seal_key: random_key()?,
+    };
+    fs::create_dir_all(data_dir)?;
+
+    // Written under a temporary name first, so a crash mid-write cannot leave
+    // a truncated key file that blocks every later launch. The name carries
+    // the process id because a second instance may be doing the same.
+    let temporary_path = data_dir.join(format!("{SERVER_KEYS_FILE}.{}.tmp", std::process::id()));
+    match fs::remove_file(&temporary_path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary_path)?;
+    file.write_all(&serde_json::to_vec_pretty(&keys)?)?;
+    file.sync_all()?;
+
+    // A hard link, unlike a rename, fails when the key file already exists.
+    // An instance that started at the same moment keeps its keys, and this
+    // one adopts them.
+    let linked = fs::hard_link(&temporary_path, &path);
+    fs::remove_file(&temporary_path)?;
+    match linked {
+        Ok(()) => Ok(keys),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            read_server_keys(&path)?.ok_or_else(|| format!("{} disappeared", path.display()).into())
+        }
+        Err(error) => Err(error.into()),
+    }
+}
 
 /// Binds to a random port assigned by the OS, records it, then releases the
 /// listener. There is a brief TOCTOU window before Bun binds the same port;
@@ -138,9 +236,13 @@ fn main() {
                 // On Linux: ~/.local/share/com.noctuamail.app
                 // On Windows: %APPDATA%\com.noctuamail.app
                 let data_dir = app.path().app_data_dir()?;
+                let server_keys = load_or_create_server_keys(&data_dir)?;
 
-                // Spawn the Bun sidecar with the Next.js server
-                let (child, _events) = app
+                // Spawn the Bun sidecar with the Next.js server. The event
+                // receiver is dropped at once: the plugin's channel holds a
+                // single message, so an unread receiver would block the
+                // server as soon as its output pipe fills up.
+                let (_, child) = app
                     .shell()
                     .sidecar("bun")?
                     .args([server_js.to_str().unwrap()])
@@ -152,6 +254,8 @@ fn main() {
                     // and store IMAP credentials in the local DB by default.
                     .env("NOCTUA_DESKTOP_MODE", "true")
                     .env("IMAP_CREDENTIALS_STORAGE", "db")
+                    .env("IMAP_SECRET_KEY", &server_keys.imap_secret_key)
+                    .env("SESSION_SEAL_KEY", &server_keys.session_seal_key)
                     // Store all user data in the OS-appropriate app data directory.
                     .env("NOCTUA_DATA_DIR", data_dir.to_str().unwrap_or(""))
                     .spawn()?;
