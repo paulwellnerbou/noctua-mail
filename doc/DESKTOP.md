@@ -5,7 +5,7 @@ Native desktop app via [Tauri v2](https://tauri.app). The Next.js app runs as a 
 ## Prerequisites (one-time)
 
 ```bash
-# Rust toolchain
+# Rust toolchain (1.92 or newer)
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh && source ~/.cargo/env
 
 # Copy Bun binary for Tauri's sidecar (required even for dev)
