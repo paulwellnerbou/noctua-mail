@@ -5,6 +5,7 @@ import {
   resolveCalendarParticipationFromPreview
 } from "@/lib/calendarParticipation";
 import { generateCalendarEventId } from "@/lib/calendarEventUids";
+import { splitIcsContentLine } from "@/lib/icsContentLine";
 import {
   isValidCalendarTimeZone,
   resolveCalendarTimeZoneId,
@@ -48,9 +49,31 @@ function formatIcsProcessLocalDayTime(date: Date): string {
 // and a double quote or control character cannot be written at all.
 const ICS_PARAM_UNWRITABLE = /["\u0000-\u0008\u000A-\u001F\u007F]/;
 
-function toIcsParamValue(value: string): string | null {
-  if (ICS_PARAM_UNWRITABLE.test(value)) return null;
+function quoteIcsParamValue(value: string): string {
   return /[,:;]/.test(value) ? `"${value}"` : value;
+}
+
+/** An identifier as a parameter value: written exactly, or not at all. */
+function toIcsParamValue(value: string): string | null {
+  return ICS_PARAM_UNWRITABLE.test(value) ? null : quoteIcsParamValue(value);
+}
+
+/**
+ * Free text such as a display name as a parameter value. It need not survive
+ * exactly, so what a parameter value cannot hold is replaced. Names read from
+ * an invitation can hold a line break, which would end the content line.
+ * A caret is doubled because RFC 6868 readers take it as an escape; the
+ * escapes it offers for a quote and a line break are left unused, since a
+ * reader without RFC 6868 would show them as written.
+ */
+export function toIcsParamText(value: string): string {
+  return quoteIcsParamValue(
+    value
+      .replace(/\^/g, "^^")
+      .replace(new RegExp(ICS_PARAM_UNWRITABLE, "g"), (character) =>
+        character === '"' ? "'" : " "
+      )
+  );
 }
 
 /**
@@ -222,8 +245,12 @@ function icsPropName(line: string): string {
   return match ? match[1].trim().toUpperCase() : "";
 }
 
+function icsLineValue(line: string): string {
+  return (splitIcsContentLine(line)?.value ?? "").trim();
+}
+
 function icsComponentName(line: string): string {
-  return (line.split(":")[1] ?? "").trim().toUpperCase();
+  return icsLineValue(line).toUpperCase();
 }
 
 function parseIcsUtcDate(value: string): number | undefined {
@@ -242,7 +269,7 @@ export function parseIcsLastModified(ics: string): number | undefined {
   const pick = (name: string) => {
     const line = scope.find((l) => icsPropName(l) === name);
     if (!line) return undefined;
-    return parseIcsUtcDate(line.slice(line.indexOf(":") + 1).trim());
+    return parseIcsUtcDate(icsLineValue(line));
   };
   return pick("LAST-MODIFIED") ?? pick("DTSTAMP");
 }
@@ -279,18 +306,16 @@ function normalizeCalAddress(value: string): string {
 }
 
 function patchAttendeePartstat(line: string, email: string, partstat: string): string {
-  const colon = line.indexOf(":");
-  if (colon === -1) return line;
-  const head = line.slice(0, colon);
-  const value = line.slice(colon + 1);
+  const parts = splitIcsContentLine(line);
+  if (!parts) return line;
+  const { name, params, value } = parts;
   // Exact address match (after dropping the mailto: scheme) so an attendee
   // whose address merely contains the user's email isn't mis-targeted.
   if (normalizeCalAddress(value) !== normalizeCalAddress(email)) return line;
-  const params = head.split(";");
-  const idx = params.findIndex((p, k) => k > 0 && p.toUpperCase().startsWith("PARTSTAT="));
+  const idx = params.findIndex((p) => p.toUpperCase().startsWith("PARTSTAT="));
   if (idx >= 0) params[idx] = `PARTSTAT=${partstat}`;
   else params.push(`PARTSTAT=${partstat}`);
-  return `${params.join(";")}:${value}`;
+  return `${[name, ...params].join(";")}:${value}`;
 }
 
 /**
@@ -375,7 +400,7 @@ export function patchIcsForEvent(rawIcs: string | undefined, event: CalendarEven
   const tlSeq = topLevelFlags(body);
   const currentSeq = body
     .filter((l, i) => tlSeq[i] && icsPropName(l) === "SEQUENCE")
-    .map((l) => parseInt(l.slice(l.indexOf(":") + 1).trim(), 10))
+    .map((l) => parseInt(icsLineValue(l), 10))
     .filter((n) => Number.isFinite(n));
   removeProp("SEQUENCE");
   additions.push(`SEQUENCE:${(currentSeq.length ? Math.max(...currentSeq) : 0) + 1}`);

@@ -261,6 +261,90 @@ describe("parseIcsEvents", () => {
     );
     expect(berlin.stdout).toBe(utc.stdout);
   });
+
+  function buildEventIcs(...eventLines: string[]) {
+    return [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:quoted-params@example.test",
+      ...eventLines,
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ].join("\r\n");
+  }
+
+  test("reads quoted names that hold a colon or semicolon", () => {
+    const [event] = parseIcsEvents(
+      buildEventIcs(
+        "DTSTART:20260601T100000Z",
+        'ORGANIZER;CN="Sales: North":mailto:sales@example.test',
+        'ATTENDEE;CN="Example; Jane";PARTSTAT=ACCEPTED;RSVP=TRUE:mailto:jane@example.test'
+      )
+    );
+
+    expect(event?.organizer).toBe("Sales: North");
+    expect(event?.organizerEmail).toBe("sales@example.test");
+    expect(event?.attendeeDetails).toEqual([
+      expect.objectContaining({
+        name: "Example; Jane",
+        email: "jane@example.test",
+        partstat: "ACCEPTED",
+        rsvp: true
+      })
+    ]);
+  });
+
+  test("reads the organizer of an invitation sent on someone's behalf", () => {
+    const [event] = parseIcsEvents(
+      buildEventIcs(
+        "DTSTART:20260601T100000Z",
+        'ORGANIZER;SENT-BY="mailto:assistant@example.test";CN=Jane Example:mailto:jane@example.test'
+      )
+    );
+
+    expect(event?.organizer).toBe("Jane Example");
+    expect(event?.organizerEmail).toBe("jane@example.test");
+  });
+
+  test("reads a start time whose quoted zone name holds a colon", () => {
+    const zone = "(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna";
+    const [event] = parseIcsEvents(buildEventIcs(`DTSTART;TZID="${zone}":20260601T100000`));
+
+    expect(event?.startTimezone).toBe("Europe/Berlin");
+    expect(event?.start?.toISOString()).toBe("2026-06-01T08:00:00.000Z");
+  });
+
+  test("reads a backslash in a name as part of it, except in the escapes older invitations wrote", () => {
+    const names: Array<[written: string, read: string]> = [
+      ["CORP\\nancy", "CORP\\nancy"],
+      ["CORP\\jane", "CORP\\jane"],
+      ["Example\\, Jane", "Example, Jane"],
+      ["CORP\\\\jane", "CORP\\jane"]
+    ];
+    for (const [written, read] of names) {
+      const [event] = parseIcsEvents(
+        buildEventIcs(
+          "DTSTART:20260601T100000Z",
+          `ORGANIZER;CN=${written}:mailto:owner@example.test`,
+          `ATTENDEE;CN=${written};PARTSTAT=ACCEPTED:mailto:jane@example.test`
+        )
+      );
+      expect(event?.organizer).toBe(read);
+      expect(event?.attendeeDetails?.[0].name).toBe(read);
+    }
+  });
+
+  test("reads the caret escapes of RFC 6868 in a name", () => {
+    const [event] = parseIcsEvents(
+      buildEventIcs(
+        "DTSTART:20260601T100000Z",
+        "ORGANIZER;CN=Lee ^'LJ^' Example ^^n:mailto:lee@example.test"
+      )
+    );
+
+    expect(event?.organizer).toBe('Lee "LJ" Example ^n');
+  });
 });
 
 describe("parseIcsInvite without UID", () => {

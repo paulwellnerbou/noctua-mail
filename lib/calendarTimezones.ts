@@ -19,6 +19,37 @@ const WINDOWS_TIMEZONE_MAP: Record<string, string> = {
   UTC: "UTC"
 };
 
+// Older Exchange versions name a zone by its Windows display name, such as
+// "(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna". The places
+// listed differ between Windows versions, so the first one is the key.
+const WINDOWS_DISPLAY_NAME_MAP: Record<string, string> = {
+  AMSTERDAM: "W. EUROPE STANDARD TIME",
+  BELGRADE: "CENTRAL EUROPE STANDARD TIME",
+  BRUSSELS: "ROMANCE STANDARD TIME",
+  DUBLIN: "GMT STANDARD TIME",
+  "PACIFIC TIME": "PACIFIC STANDARD TIME",
+  "MOUNTAIN TIME": "MOUNTAIN STANDARD TIME",
+  "CENTRAL TIME": "CENTRAL STANDARD TIME",
+  "EASTERN TIME": "EASTERN STANDARD TIME",
+  ALASKA: "ALASKAN STANDARD TIME",
+  HAWAII: "HAWAIIAN STANDARD TIME",
+  OSAKA: "TOKYO STANDARD TIME",
+  BEIJING: "CHINA STANDARD TIME",
+  CHENNAI: "INDIA STANDARD TIME",
+  CANBERRA: "AUS EASTERN STANDARD TIME",
+  BRISBANE: "E. AUSTRALIA STANDARD TIME",
+  AUCKLAND: "NEW ZEALAND STANDARD TIME",
+  MOSCOW: "RUSSIAN STANDARD TIME"
+};
+
+const WINDOWS_DISPLAY_NAME_PATTERN = /^\((?:UTC|GMT)(?:[+-]\d{2}:\d{2})?\)\s*([^,(]+)/i;
+
+function resolveWindowsDisplayName(name: string) {
+  const firstPlace = name.match(WINDOWS_DISPLAY_NAME_PATTERN)?.[1].trim().toUpperCase();
+  const standardName = firstPlace ? WINDOWS_DISPLAY_NAME_MAP[firstPlace] : undefined;
+  return standardName ? WINDOWS_TIMEZONE_MAP[standardName] : undefined;
+}
+
 const timezoneValidityCache = new Map<string, boolean>();
 
 function normalizeRawTimeZone(value: string) {
@@ -68,7 +99,8 @@ export function resolveCalendarTimeZoneId(timeZone?: string) {
   const raw = timeZone?.trim();
   if (!raw) return undefined;
   const normalized = normalizeRawTimeZone(raw);
-  const mapped = WINDOWS_TIMEZONE_MAP[normalized.toUpperCase()];
+  const mapped =
+    WINDOWS_TIMEZONE_MAP[normalized.toUpperCase()] ?? resolveWindowsDisplayName(normalized);
   if (mapped) return mapped;
   const candidates = buildTimeZoneCandidates(normalized);
   for (const candidate of candidates) {

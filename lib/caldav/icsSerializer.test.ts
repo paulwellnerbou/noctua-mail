@@ -7,7 +7,8 @@ import {
   escapeIcsText,
   foldLine,
   patchIcsForEvent,
-  parseIcsLastModified
+  parseIcsLastModified,
+  toIcsParamText
 } from "./icsSerializer";
 
 const BASE_ICS = [
@@ -121,7 +122,7 @@ describe("patchIcsForEvent", () => {
   });
 
   test("keeps an unresolvable zone name that needs quoting or holds a backslash", () => {
-    for (const tzid of ['"Custom, Zone"', "Custom\\Zone"]) {
+    for (const tzid of ['"Custom, Zone"', '"(UTC+01:00) Custom; Zone"', "Custom\\Zone"]) {
       const rawIcs = BASE_ICS.replace(
         "DTSTART:20260110T090000Z",
         `DTSTART;TZID=${tzid}:20260110T090000`
@@ -182,6 +183,18 @@ describe("patchIcsForEvent", () => {
     const out = patchIcsForEvent(BASE_ICS, event);
     expect(lineFor(out, "me@example.test")).toContain("PARTSTAT=ACCEPTED");
     expect(lineFor(out, "other@example.test")).toContain("PARTSTAT=DECLINED");
+  });
+
+  test("sets PARTSTAT on an attendee whose quoted name holds a colon or semicolon", () => {
+    const rawIcs = BASE_ICS.replace(
+      "ATTENDEE;CN=Me;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+      'ATTENDEE;CN="Me: A; B";PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test'
+    );
+    const event = buildEvent({ myAttendeeEmail: "me@example.test", myPartstat: "ACCEPTED" });
+    const out = patchIcsForEvent(rawIcs, event);
+    expect(lineFor(out, "me@example.test")).toBe(
+      'ATTENDEE;CN="Me: A; B";PARTSTAT=ACCEPTED;RSVP=TRUE:mailto:me@example.test'
+    );
   });
 
   test("matches the attendee address exactly, not as a substring", () => {
@@ -308,6 +321,30 @@ describe("calendarEventToIcs", () => {
 describe("escapeIcsText", () => {
   test("escapes every kind of line break", () => {
     expect(escapeIcsText("one\r\ntwo\nthree\rfour")).toBe("one\\ntwo\\nthree\\nfour");
+  });
+});
+
+describe("toIcsParamText", () => {
+  test("leaves text a bare parameter value can hold alone", () => {
+    expect(toIcsParamText("Jane Example")).toBe("Jane Example");
+    expect(toIcsParamText("Zoë O'Example")).toBe("Zoë O'Example");
+    expect(toIcsParamText("CORP\\jane")).toBe("CORP\\jane");
+  });
+
+  test("quotes text that holds a separator", () => {
+    expect(toIcsParamText("Example, Jane")).toBe('"Example, Jane"');
+    expect(toIcsParamText("Sales: North")).toBe('"Sales: North"');
+    expect(toIcsParamText("Example; Jane")).toBe('"Example; Jane"');
+  });
+
+  test("replaces what no parameter value can hold", () => {
+    expect(toIcsParamText('Jane "JJ" Example')).toBe("Jane 'JJ' Example");
+    expect(toIcsParamText('Sales: "North"')).toBe("\"Sales: 'North'\"");
+    expect(toIcsParamText("Jane\r\nExample")).toBe("Jane  Example");
+  });
+
+  test("doubles a caret so RFC 6868 readers keep it", () => {
+    expect(toIcsParamText("Up^next")).toBe("Up^^next");
   });
 });
 

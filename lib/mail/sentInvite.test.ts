@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import type { Account } from "@/lib/data";
 import type { ComposeInvitePayload } from "@/lib/composeInvite";
-import { normalizeCalendarIcsLineEndings } from "@/lib/calendarIcs";
+import { parseIcsEvents } from "@/lib/calendar";
+import { unfoldCalendarIcs } from "@/lib/calendarIcs";
 import { buildSentInvite } from "./sentInvite";
 
 function buildAccount(overrides: Partial<Account> = {}): Account {
@@ -49,7 +50,7 @@ describe("buildSentInvite", () => {
       cc: "Bob <bob@example.test>",
       descriptionText: "Line one\nLine two"
     });
-    const unfoldedIcs = normalizeCalendarIcsLineEndings(result.ics).replace(/\n[ \t]/g, "");
+    const unfoldedIcs = unfoldCalendarIcs(result.ics);
 
     expect(result.filename).toBe("Planning session.ics");
     expect(unfoldedIcs).toContain("BEGIN:VCALENDAR");
@@ -87,6 +88,60 @@ describe("buildSentInvite", () => {
     expect(result.event.eventUid).toContain("@example.test");
   });
 
+  it("writes names a bare parameter value cannot hold", () => {
+    const result = buildSentInvite({
+      account: buildAccount({ name: "Sales: North" }),
+      invite: buildInvite({ recurrenceRule: undefined }),
+      subject: "Naming",
+      to: [
+        '"Example, Jane" <jane@example.test>',
+        '"Example; Kim" <kim@example.test>',
+        'Lee "LJ" Example <lee@example.test>'
+      ].join(", "),
+      descriptionText: ""
+    });
+    const unfoldedIcs = unfoldCalendarIcs(result.ics);
+    const attendeeParams = "ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE";
+
+    expect(unfoldedIcs).toContain('ORGANIZER;CN="Sales: North":mailto:owner@example.test');
+    expect(unfoldedIcs).toContain(
+      `ATTENDEE;CN="Example, Jane";${attendeeParams}:mailto:jane@example.test`
+    );
+    expect(unfoldedIcs).toContain(
+      `ATTENDEE;CN="Example; Kim";${attendeeParams}:mailto:kim@example.test`
+    );
+    expect(unfoldedIcs).toContain(
+      `ATTENDEE;CN=Lee 'LJ' Example;${attendeeParams}:mailto:lee@example.test`
+    );
+
+    const [parsed] = parseIcsEvents(result.ics);
+    expect(parsed.organizer).toBe("Sales: North");
+    expect(parsed.organizerEmail).toBe("owner@example.test");
+    expect(parsed.attendeeDetails?.map(({ name, email }) => ({ name, email }))).toEqual([
+      { name: "Example, Jane", email: "jane@example.test" },
+      { name: "Example; Kim", email: "kim@example.test" },
+      { name: "Lee 'LJ' Example", email: "lee@example.test" }
+    ]);
+  });
+
+  it("round-trips a backslash and a caret in a name", () => {
+    const result = buildSentInvite({
+      account: buildAccount({ name: "CORP\\nancy" }),
+      invite: buildInvite({ recurrenceRule: undefined }),
+      subject: "Naming",
+      to: "CORP\\jane <jane@example.test>, Up^next <next@example.test>",
+      descriptionText: ""
+    });
+    const unfoldedIcs = unfoldCalendarIcs(result.ics);
+
+    expect(unfoldedIcs).toContain("ORGANIZER;CN=CORP\\nancy:mailto:owner@example.test");
+    expect(unfoldedIcs).toContain("ATTENDEE;CN=Up^^next;");
+
+    const [parsed] = parseIcsEvents(result.ics);
+    expect(parsed.organizer).toBe("CORP\\nancy");
+    expect(parsed.attendeeDetails?.map(({ name }) => name)).toEqual(["CORP\\jane", "Up^next"]);
+  });
+
   it("builds a self-only invite that is immediately accepted locally", () => {
     const result = buildSentInvite({
       account: buildAccount(),
@@ -95,7 +150,7 @@ describe("buildSentInvite", () => {
       to: "Owner Example <owner@example.test>",
       descriptionText: "Personal event"
     });
-    const unfoldedIcs = normalizeCalendarIcsLineEndings(result.ics).replace(/\n[ \t]/g, "");
+    const unfoldedIcs = unfoldCalendarIcs(result.ics);
 
     expect(unfoldedIcs).toContain(
       "ATTENDEE;CN=Owner Example;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;RSVP=FALSE:mailto:owner@example.test"
