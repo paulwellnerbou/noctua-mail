@@ -236,6 +236,15 @@ fn main() {
                 // On Linux: ~/.local/share/com.noctuamail.app
                 // On Windows: %APPDATA%\com.noctuamail.app
                 let data_dir = app.path().app_data_dir()?;
+                // The server reads this path from an environment variable, and
+                // Bun decodes those as UTF-8. Any other path would reach it
+                // altered, so its data would end up apart from the keys.
+                let data_dir_utf8 = data_dir.to_str().ok_or_else(|| {
+                    format!(
+                        "the data directory {} is not valid UTF-8",
+                        data_dir.display()
+                    )
+                })?;
                 let server_keys = load_or_create_server_keys(&data_dir)?;
 
                 // Spawn the Bun sidecar with the Next.js server. The event
@@ -257,7 +266,7 @@ fn main() {
                     .env("IMAP_SECRET_KEY", &server_keys.imap_secret_key)
                     .env("SESSION_SEAL_KEY", &server_keys.session_seal_key)
                     // Store all user data in the OS-appropriate app data directory.
-                    .env("NOCTUA_DATA_DIR", data_dir.to_str().unwrap_or(""))
+                    .env("NOCTUA_DATA_DIR", data_dir_utf8)
                     .spawn()?;
 
                 // Keep the child alive in app state (dropping it would kill the process)
