@@ -75,6 +75,13 @@ fn read_server_keys(path: &Path) -> Result<Option<ServerKeys>, Box<dyn std::erro
 fn load_or_create_server_keys(data_dir: &Path) -> Result<ServerKeys, Box<dyn std::error::Error>> {
     let path = data_dir.join(SERVER_KEYS_FILE);
     if let Some(keys) = read_server_keys(&path)? {
+        // A key file restored from a backup can come back readable by other
+        // users.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        }
         return Ok(keys);
     }
 
@@ -102,6 +109,9 @@ fn load_or_create_server_keys(data_dir: &Path) -> Result<ServerKeys, Box<dyn std
     let mut file = options.open(&temporary_path)?;
     file.write_all(&serde_json::to_vec_pretty(&keys)?)?;
     file.sync_all()?;
+    // Closed before the file is linked and removed: Windows can refuse both
+    // for a file that is still open.
+    drop(file);
 
     // A hard link, unlike a rename, fails when the key file already exists.
     // An instance that started at the same moment keeps its keys, and this
