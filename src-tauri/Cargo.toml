@@ -17,7 +17,10 @@ serde_json = "1"
 getrandom = "0.4"
 
 [profile.release]
-panic = "abort"
+# wry catches the Objective-C exception WebKit raises when a custom-protocol
+# request is answered after it was stopped. That catch only works when panics
+# unwind; with "abort" the exception ends the app.
+panic = "unwind"
 codegen-units = 1
 lto = true
 opt-level = "s"
