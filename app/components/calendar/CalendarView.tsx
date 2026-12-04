@@ -1,12 +1,26 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import FullCalendar from "@fullcalendar/react";
-import dayGridPlugin from "@fullcalendar/daygrid";
-import timeGridPlugin from "@fullcalendar/timegrid";
-import interactionPlugin from "@fullcalendar/interaction";
-import rrulePlugin from "@fullcalendar/rrule";
-import type { EventClickArg, EventMountArg, DatesSetArg, EventInput } from "@fullcalendar/core";
+import FullCalendar, { joinClassNames } from "@fullcalendar/react";
+import type {
+  ButtonInfo,
+  CalendarOptions,
+  CalendarRef,
+  DateClickInfo,
+  DatesSetInfo,
+  DayCellInfo,
+  EventClickInfo,
+  EventDisplayInfo,
+  EventInput,
+  MountInfo
+} from "@fullcalendar/react";
+import dayGridPlugin from "@fullcalendar/react/daygrid";
+import timeGridPlugin from "@fullcalendar/react/timegrid";
+import interactionPlugin from "@fullcalendar/react/interaction";
+import classicThemePlugin from "@fullcalendar/react/themes/classic";
+import "@fullcalendar/react/skeleton.css";
+import "@fullcalendar/react/themes/classic/theme.css";
+import "@fullcalendar/react/themes/classic/palette.css";
 import { formatCalendarEventRange } from "@/lib/calendar";
 import type { AccountDateFormat, CalendarEvent } from "@/lib/data";
 import type { CalendarReminder } from "@/lib/data";
@@ -28,14 +42,8 @@ import {
 } from "./calendarNowIndicator";
 import "./fullcalendar-theme.css";
 
-export type CalendarViewHandle = {
-  goToDate: (date: Date) => void;
-  goToToday: () => void;
-};
-
 type Props = {
   accountId: string;
-  compact?: boolean;
   firstDay?: 0 | 1;
   onEventClick?: (
     event: CalendarEvent | CalendarReminder,
@@ -45,7 +53,7 @@ type Props = {
   onDateClick?: (date: Date, allDay: boolean) => void;
   /** Opens the new-event dialog (wired to the toolbar "＋ Event" button). */
   onCreateEvent?: () => void;
-  calendarRef?: React.RefObject<FullCalendar | null>;
+  calendarRef?: React.RefObject<CalendarRef | null>;
 };
 
 function calendarEventToFcEvent(
@@ -70,10 +78,10 @@ function calendarEventToFcEvent(
     start: new Date(displayStartAtMs),
     end: fcEnd,
     allDay: ev.allDay,
-    classNames: [
-      `fc-event-${ev.sourceType}`,
-      ...(ev.myPartstat ? [`fc-event-partstat-${ev.myPartstat.toLowerCase().replace(/-/g, "")}`] : [])
-    ],
+    className: joinClassNames(
+      `calendar-event-${ev.sourceType}`,
+      ev.myPartstat && `calendar-event-partstat-${ev.myPartstat.toLowerCase().replace(/-/g, "")}`
+    ),
     extendedProps: { kind: "event", data: ev, displayStartAtMs, displayEndAtMs }
   };
 }
@@ -86,10 +94,36 @@ function reminderToFcEvent(r: CalendarReminder): EventInput {
     start: new Date(startMs),
     end: r.eventEndAtMs ? new Date(startMs + (r.eventEndAtMs - r.eventStartAtMs)) : undefined,
     allDay: false,
-    classNames: ["fc-event-reminder"],
+    className: "calendar-event-reminder",
     extendedProps: { kind: "reminder", data: r }
   };
 }
+
+// FullCalendar only renders hashed theme classes, so every element that
+// fullcalendar-theme.css restyles gets a semantic class here. The theme
+// plugin's own class options are joined with these, not replaced.
+const CALENDAR_CLASS_OPTIONS = {
+  viewClass: "calendar-view",
+  tableHeaderClass: "calendar-table-header",
+  toolbarTitleClass: "calendar-toolbar-title",
+  buttonClass: (info: ButtonInfo) =>
+    joinClassNames(
+      "calendar-button",
+      info.isPrimary && "calendar-button-primary",
+      info.isSelected && "calendar-button-selected"
+    ),
+  dayHeaderInnerClass: "calendar-day-header",
+  dayCellClass: (info: DayCellInfo) => info.isToday && "calendar-day-today",
+  dayCellTopInnerClass: "calendar-day-number",
+  slotHeaderInnerClass: "calendar-slot-header",
+  eventClass: "calendar-event",
+  eventInnerClass: "calendar-event-inner",
+  eventTimeClass: "calendar-event-time",
+  eventTitleClass: "calendar-event-title",
+  columnEventInnerClass: (info: EventDisplayInfo) =>
+    joinClassNames("calendar-column-event-inner", info.isShort && "calendar-column-event-inner-short"),
+  nowIndicatorLineClass: "calendar-now-line"
+} satisfies CalendarOptions;
 
 const CALENDAR_VIEW_KEY = "noctua:calendarView";
 // sessionStorage so reopening the app starts at today, while navigating
@@ -116,7 +150,7 @@ function getSavedDate(): Date | undefined {
   return undefined;
 }
 
-function buildEventHoverTitle(arg: EventMountArg, dateFormat?: AccountDateFormat) {
+function buildEventHoverTitle(arg: MountInfo<EventDisplayInfo>, dateFormat?: AccountDateFormat) {
   const props = arg.event.extendedProps as {
     kind: "event" | "reminder";
     data: CalendarEvent | CalendarReminder;
@@ -158,7 +192,6 @@ function buildEventHoverTitle(arg: EventMountArg, dateFormat?: AccountDateFormat
 
 export default function CalendarView({
   accountId,
-  compact = false,
   firstDay = 1,
   onEventClick,
   onDateClick,
@@ -166,16 +199,14 @@ export default function CalendarView({
   calendarRef: externalRef
 }: Props) {
   const dateFormat = useAccountDateFormat();
-  const internalRef = useRef<FullCalendar>(null);
-  const calendarRef = (externalRef ?? internalRef) as React.RefObject<FullCalendar>;
+  const internalRef = useRef<CalendarRef>(null);
+  const calendarRef = externalRef ?? internalRef;
   const [fullCalendarEvents, setFullCalendarEvents] = useState<EventInput[]>([]);
   const fetchRangeRef = useRef<{ startMs: number; endMs: number } | null>(null);
   const fetchRequestIdRef = useRef(0);
   const previousAccountIdRef = useRef<string | null>(null);
   const [initialView] = useState<string>(getSavedView);
-  const [initialDate] = useState<Date | undefined>(() =>
-    compact ? undefined : getSavedDate()
-  );
+  const [initialDate] = useState<Date | undefined>(getSavedDate);
   const nowFractionRef = useRef<HTMLDivElement>(null);
 
   const fetchEvents = useCallback(
@@ -230,15 +261,13 @@ export default function CalendarView({
   );
 
   const handleDatesSet = useCallback(
-    (arg: DatesSetArg) => {
-      if (!compact) {
-        try {
-          localStorage.setItem(CALENDAR_VIEW_KEY, arg.view.type);
-          // currentStart is the interval start (1st of month / week start),
-          // not arg.start, which can bleed into the previous month's days.
-          sessionStorage.setItem(CALENDAR_DATE_KEY, arg.view.currentStart.toISOString());
-        } catch {}
-      }
+    (arg: DatesSetInfo) => {
+      try {
+        localStorage.setItem(CALENDAR_VIEW_KEY, arg.view.type);
+        // currentStart is the interval start (1st of month / week start),
+        // not arg.start, which can bleed into the previous month's days.
+        sessionStorage.setItem(CALENDAR_DATE_KEY, arg.view.currentStart.toISOString());
+      } catch {}
       const startMs = arg.start.getTime();
       const endMs = arg.end.getTime();
       const prev = fetchRangeRef.current;
@@ -246,11 +275,11 @@ export default function CalendarView({
       fetchRangeRef.current = { startMs, endMs };
       void fetchEvents(startMs, endMs);
     },
-    [compact, fetchEvents]
+    [fetchEvents]
   );
 
   const handleEventClick = useCallback(
-    (arg: EventClickArg) => {
+    (arg: EventClickInfo) => {
       const props = arg.event.extendedProps as {
         kind: "event" | "reminder";
         data: CalendarEvent | CalendarReminder;
@@ -262,14 +291,14 @@ export default function CalendarView({
   );
 
   const handleDateClick = useCallback(
-    (arg: { date: Date; allDay: boolean }) => {
+    (arg: DateClickInfo) => {
       onDateClick?.(arg.date, arg.allDay);
     },
     [onDateClick]
   );
 
   const handleEventDidMount = useCallback(
-    (arg: EventMountArg) => {
+    (arg: MountInfo<EventDisplayInfo>) => {
       arg.el.title = buildEventHoverTitle(arg, dateFormat);
     },
     [dateFormat]
@@ -330,53 +359,42 @@ export default function CalendarView({
     };
   }, [calendarRef, fetchEvents]);
 
-  if (compact) {
-    return (
-      <div className="fc-compact">
-        <FullCalendar
-          ref={calendarRef}
-          plugins={[dayGridPlugin, rrulePlugin]}
-          initialView="dayGridMonth"
-          headerToolbar={false}
-          firstDay={firstDay}
-          events={fullCalendarEvents}
-          eventDidMount={handleEventDidMount}
-          datesSet={handleDatesSet}
-          eventClick={handleEventClick}
-          dateClick={handleDateClick}
-          height="auto"
-          aspectRatio={1.4}
-          fixedWeekCount={false}
-        />
-      </div>
-    );
-  }
-
   return (
     // `display: contents` keeps FullCalendar the direct layout child of whatever
     // sized it; the wrapper only carries the inherited "now" fraction, and its
     // class gates the month-view rules that read it.
-    <div ref={nowFractionRef} className="fc-now-scope" style={{ display: "contents" }}>
+    <div ref={nowFractionRef} className="calendar-now-scope" style={{ display: "contents" }}>
       <FullCalendar
         ref={calendarRef}
-        plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin, rrulePlugin]}
+        plugins={[classicThemePlugin, dayGridPlugin, timeGridPlugin, interactionPlugin]}
+        className="calendar-root"
+        {...CALENDAR_CLASS_OPTIONS}
         initialView={initialView}
         initialDate={initialDate}
         views={{
+          dayGridMonth: {
+            className: "calendar-month-view"
+          },
+          // FullCalendar's default week title drops the day numbers
+          // ("Nov – Dec 2026"), which hides which week is shown.
+          timeGridWeek: {
+            titleFormat: { year: "numeric", month: "short", day: "numeric" }
+          },
           // Keep short events readable without making back-to-back entries tall
           // enough to be treated like overlapping conflicts.
           timeGrid: {
             eventMinHeight: 10
           }
         }}
-        customButtons={
+        buttons={
           onCreateEvent
             ? {
                 addEvent: {
-                  // FullCalendar buttons are text-only; the leading "＋" reads as
-                  // a create affordance and `hint` supplies the title/aria-label.
+                  // The leading "＋" reads as a create affordance; `hint`
+                  // supplies the title/aria-label.
                   text: "＋ Event",
                   hint: "New event",
+                  isPrimary: true,
                   click: () => onCreateEvent()
                 }
               }
