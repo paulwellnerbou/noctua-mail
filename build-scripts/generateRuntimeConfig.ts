@@ -1,15 +1,15 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-function readAppEnvLabelFromFile(envFilePath: string) {
+function readEnvFileValue(envFilePath: string, name: string) {
   if (!envFilePath || !existsSync(envFilePath)) return "";
   const content = readFileSync(envFilePath, "utf8");
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
-    const match = line.match(/^APP_ENV_LABEL\s*=\s*(.*)$/);
-    if (!match) continue;
-    const value = match[1]?.trim() ?? "";
+    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!match || match[1] !== name) continue;
+    const value = match[2]?.trim() ?? "";
     if (
       (value.startsWith('"') && value.endsWith('"')) ||
       (value.startsWith("'") && value.endsWith("'"))
@@ -22,10 +22,18 @@ function readAppEnvLabelFromFile(envFilePath: string) {
 }
 
 const envFilePath = process.env.ENV_FILE?.trim() || ".env.local";
-const envLabel = (process.env.APP_ENV_LABEL ?? readAppEnvLabelFromFile(envFilePath) ?? "").trim();
+
+// The server takes these from its environment, which the env file feeds too.
+function readSetting(name: string) {
+  return (process.env[name] ?? readEnvFileValue(envFilePath, name)).trim();
+}
+
+const envLabel = readSetting("APP_ENV_LABEL");
+const desktopMode = readSetting("NOCTUA_DESKTOP_MODE") === "true";
 
 const runtimeConfig = {
-  appEnvironmentLabel: envLabel
+  appEnvironmentLabel: envLabel,
+  desktopMode
 };
 const runtimeConfigJson = JSON.stringify(runtimeConfig, null, 2).replace(/\n/g, "\n  ");
 
@@ -39,5 +47,5 @@ const outputPath = resolve(process.cwd(), "public/runtime-config.js");
 writeFileSync(outputPath, fileContent, "utf8");
 
 console.log(
-  `[runtime-config] wrote ${outputPath} (label: "${envLabel || "<empty>"}")`
+  `[runtime-config] wrote ${outputPath} (label: "${envLabel || "<empty>"}", desktop mode: ${desktopMode})`
 );

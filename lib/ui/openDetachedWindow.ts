@@ -1,4 +1,4 @@
-import { isDesktop } from "@/lib/desktop";
+import { isDesktopShell } from "@/lib/desktop";
 
 type OpenDetachedWindowOptions = {
   width?: number;
@@ -62,7 +62,7 @@ export function openDetachedWindow(
   // Use a native Tauri command to create a new WebviewWindow instead.
   // blob: and data: URLs are not supported by Tauri WebviewWindows, so fall
   // through to the regular window.open path for those.
-  if (isDesktop() && !isUnsupportedTauriScheme(url)) {
+  if (isDesktopShell() && !isUnsupportedTauriScheme(url)) {
     const tauri = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
     if (tauri?.invoke) {
       const label = createDetachedWindowLabel();
@@ -118,7 +118,7 @@ export function openDetachedWindowConfirmed(
   }
   const { width, height } = resolveDetachedWindowSize(options);
 
-  if (isDesktop() && !isUnsupportedTauriScheme(url)) {
+  if (isDesktopShell() && !isUnsupportedTauriScheme(url)) {
     const tauri = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
     if (tauri?.invoke) {
       const label = createDetachedWindowLabel();

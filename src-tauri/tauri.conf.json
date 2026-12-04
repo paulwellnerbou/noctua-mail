@@ -6,6 +6,7 @@
   "build": {
     "beforeDevCommand": "bun run desktop:dev-server",
     "devUrl": "http://localhost:3655",
+    "frontendDist": "./start-page",
     "beforeBuildCommand": ""
   },
   "app": {
@@ -19,12 +20,11 @@
         "minWidth": 800,
         "minHeight": 600,
         "resizable": true,
-        "visible": false,
         "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": "default-src 'self' http://127.0.0.1:* http://localhost:*; script-src 'self' 'unsafe-inline' 'unsafe-eval' http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* http://localhost:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     }
   },
   "bundle": {

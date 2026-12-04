@@ -1,6 +1,6 @@
-const BASE_APP_TITLE = "Noctua Mail";
+import { readRuntimeConfig } from "@/lib/runtimeConfig";
 
-type RuntimeConfig = { appEnvironmentLabel?: string };
+const BASE_APP_TITLE = "Noctua Mail";
 
 /**
  * `APP_ENV_LABEL` is a server-only variable, so the browser reads the same
@@ -9,10 +9,7 @@ type RuntimeConfig = { appEnvironmentLabel?: string };
  */
 function readEnvLabel() {
   if (typeof window !== "undefined") {
-    const runtimeConfig = (
-      window as unknown as { __NOCTUA_RUNTIME_CONFIG__?: RuntimeConfig }
-    ).__NOCTUA_RUNTIME_CONFIG__;
-    return runtimeConfig?.appEnvironmentLabel?.trim() ?? "";
+    return readRuntimeConfig()?.appEnvironmentLabel?.trim() ?? "";
   }
   return process.env.APP_ENV_LABEL?.trim() ?? "";
 }

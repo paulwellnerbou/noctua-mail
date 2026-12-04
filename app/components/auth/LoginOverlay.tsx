@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
-import { isDesktop, useIsDesktop } from "@/lib/desktop";
+import { isDesktopServer, useIsDesktopServer } from "@/lib/desktop";
 import {
   Button,
   Callout,
@@ -95,12 +95,12 @@ export default function LoginOverlay({ onAuthenticated }: Props) {
     void submitLogin();
   };
 
-  const desktop = useIsDesktop();
+  const desktop = useIsDesktopServer();
 
   // In desktop mode with no accounts, skip the login screen and go straight to setup.
-  // isDesktop() is safe to call inside useEffect (window is always available there).
+  // isDesktopServer() is safe to call inside useEffect (window is always available there).
   useEffect(() => {
-    if (!isDesktop()) return;
+    if (!isDesktopServer()) return;
     fetch("/api/desktop/needs-setup")
       .then((r) => r.json())
       .then((data: { needsSetup?: boolean }) => {

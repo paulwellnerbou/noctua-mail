@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { isDesktop } from "@/lib/desktop";
+import { isDesktopShell } from "@/lib/desktop";
 
 type TauriInternals = {
   invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -12,7 +12,7 @@ let lastDesktopTitle = "";
  * shell only learns a window's identity if the frontend pushes it.
  */
 function setDesktopWindowTitle(title: string) {
-  if (!isDesktop() || title === lastDesktopTitle) return;
+  if (!isDesktopShell() || title === lastDesktopTitle) return;
   const tauri = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals })
     .__TAURI_INTERNALS__;
   if (!tauri?.invoke) return;
