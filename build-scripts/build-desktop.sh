@@ -22,11 +22,13 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 echo "[desktop-build] Step 1/5 — Generating runtime config (no env label for desktop)..."
-# Writes public/runtime-config.js with an empty appEnvironmentLabel.
+# Writes public/runtime-config.js with an empty appEnvironmentLabel, and with
+# desktopMode set: the bundled server always runs with NOCTUA_DESKTOP_MODE=true,
+# and its pages have to know that they need no invite code.
 # Must run BEFORE next build so the file is present when we copy public/ into
 # the standalone output. The resource dir in the app bundle is read-only, so
 # we cannot generate this file at sidecar startup.
-APP_ENV_LABEL="" bun --bun build-scripts/generateRuntimeConfig.ts
+APP_ENV_LABEL="" NOCTUA_DESKTOP_MODE=true bun --bun build-scripts/generateRuntimeConfig.ts
 
 echo "[desktop-build] Step 2/5 — Building Next.js standalone output..."
 # NOCTUA_STATIC_APP_TITLE is intentionally not set here so appBranding.ts

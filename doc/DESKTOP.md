@@ -1,6 +1,17 @@
 # Noctua Mail — Desktop App
 
-Native desktop app via [Tauri v2](https://tauri.app). The Next.js app runs as a bundled sidecar (Bun binary + standalone output). Web deploy is unaffected.
+Native desktop app via [Tauri v2](https://tauri.app). It shows the mail app either from a server it runs itself — the Next.js app as a bundled sidecar (Bun binary + standalone output) — or from a Noctua Mail server that is already running elsewhere. Web deploy is unaffected.
+
+## Connection
+
+On first launch the packaged app shows a start page (`src-tauri/start-page/`) that asks where the mail is kept:
+
+- **On this computer** starts the bundled server and keeps all data locally.
+- **On a server** loads the mail app from the address entered. No local server is started.
+
+The choice is saved as `connection.json` in the app's config directory and can be changed later via **Connection…** in the application menu (the **File** menu on Windows and Linux). On later launches the start page opens the saved connection by itself; if that fails, it says why and asks again.
+
+The window commands (`open_detached_window`, `set_window_title`) are granted to the origin the app is connected to and to nothing else; only the start page may read or change the connection.
 
 ## Prerequisites (one-time)
 
@@ -19,7 +30,7 @@ mkdir -p src-tauri/binaries && cp "$(which bun)" "src-tauri/binaries/bun-${TARGE
 bun run desktop:dev
 ```
 
-Starts the Next.js dev server and the Tauri shell together. HMR works as normal.
+Starts the Next.js dev server and the Tauri shell together. HMR works as normal. The shell always shows that dev server; the start page and the menu entry exist in the packaged app only.
 
 ## Build
 
@@ -31,7 +42,7 @@ Output: `src-tauri/target/release/bundle/` (`.dmg` on macOS, `.AppImage`/`.deb` 
 
 ## Environment variables
 
-Desktop-specific vars are injected automatically by the Rust shell **in the packaged app only**:
+Desktop-specific vars are injected automatically by the Rust shell when it starts the bundled server:
 
 | Variable | Value | Effect |
 |---|---|---|
@@ -42,7 +53,10 @@ Both modes set these automatically — the packaged app via the Rust sidecar, de
 
 The packaged app also sets `IMAP_SECRET_KEY` (encrypts the stored passwords) and `SESSION_SEAL_KEY` (seals session cookies). It creates both on first launch and keeps them in `server-keys.json` in the data directory. The stored passwords can only be decrypted with that file, so back it up together with the data. Dev mode reads the two keys from `.env.local`.
 
-Frontend detection (`isDesktop()` in `lib/desktop.ts`) uses `window.__TAURI_INTERNALS__` and works automatically in both dev and packaged.
+The frontend tells two things apart (`lib/desktop.ts`):
+
+- `isDesktopShell()` — the page runs inside the Tauri shell (`window.__TAURI_INTERNALS__`), whichever server it came from. Decides how windows are opened and titled.
+- `isDesktopServer()` — the server runs with `NOCTUA_DESKTOP_MODE=true`. Decides whether signup asks for an invite code and whether storage paths are shown. The browser learns this from `public/runtime-config.js`, which `build-scripts/generateRuntimeConfig.ts` writes from the same variable.
 
 ## Data storage
 

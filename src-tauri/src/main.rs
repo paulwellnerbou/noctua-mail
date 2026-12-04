@@ -1,33 +1,65 @@
 // Prevents a console window from appearing on Windows in release builds
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::Mutex;
-use tauri::Manager;
-
-// Sidecar types and imports are only needed in release builds.
-// In dev mode (`tauri dev`) Tauri loads devUrl directly — no sidecar is spawned.
-#[cfg(not(debug_assertions))]
-use std::{fs, io::Write, net::TcpListener, path::Path};
-#[cfg(not(debug_assertions))]
+use std::{
+    collections::HashSet,
+    fs,
+    io::Write,
+    net::TcpListener,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use tauri::{
+    ipc::CapabilityBuilder,
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
+    AppHandle, Manager, Url, WebviewWindow,
+};
 use tauri_plugin_shell::{process::CommandChild, ShellExt};
 
-// Only the release-only server start-up calls getrandom; this reference keeps
-// dev builds from reporting the dependency as unused.
-#[cfg(debug_assertions)]
-use getrandom as _;
+const APP_TITLE: &str = "Noctua Mail";
+const MAIN_WINDOW: &str = "main";
+const CONNECTION_MENU_ID: &str = "connection";
+const CONNECTION_FILE: &str = "connection.json";
+const SERVER_KEYS_FILE: &str = "server-keys.json";
 
-/// Holds the Bun sidecar process so it stays alive for the duration of the app.
-#[cfg(not(debug_assertions))]
-struct ServerProcess(Mutex<Option<CommandChild>>);
+/// Where the mail app is served from. The user chooses on the start page.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+enum Connection {
+    /// The server bundled with the app, running on this computer.
+    Local,
+    /// A Noctua Mail server at `url`. Nothing is started locally.
+    Server { url: String },
+}
 
-/// Stores the sidecar server port so that the `open_detached_window` command
-/// can resolve app-relative URLs to absolute `http://127.0.0.1:{port}/…` URLs.
-struct ServerPort(Mutex<Option<u16>>);
+/// The bundled server while it runs.
+struct LocalServer {
+    process: CommandChild,
+    port: u16,
+}
+
+#[derive(Default)]
+struct ShellState {
+    /// Origin of the mail app in use. App-relative window URLs resolve against it.
+    base_url: Mutex<Option<Url>>,
+    local_server: Mutex<Option<LocalServer>>,
+    /// Origins whose pages already hold the window capability.
+    window_command_origins: Mutex<HashSet<String>>,
+}
+
+/// The saved choice as the start page gets it.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConnectionSettings {
+    connection: Option<Connection>,
+    /// Why the choice could not be read, if it could not.
+    error: Option<String>,
+}
 
 /// Keys the server needs to encrypt stored mail passwords and to seal session
 /// cookies. A hosted server takes them from its environment; the desktop app
 /// has no such environment, so every installation creates its own.
-#[cfg(not(debug_assertions))]
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ServerKeys {
@@ -35,18 +67,13 @@ struct ServerKeys {
     session_seal_key: String,
 }
 
-#[cfg(not(debug_assertions))]
-const SERVER_KEYS_FILE: &str = "server-keys.json";
-
 /// 32 random bytes, hex-encoded so they can be passed as an environment variable.
-#[cfg(not(debug_assertions))]
 fn random_key() -> Result<String, getrandom::Error> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes)?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-#[cfg(not(debug_assertions))]
 fn is_server_key(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -54,7 +81,6 @@ fn is_server_key(value: &str) -> bool {
 /// `None` when there is no key file yet. Keys of any other shape than
 /// `random_key` produces are rejected: the server would answer an empty
 /// session key by sealing cookies with its fixed development key.
-#[cfg(not(debug_assertions))]
 fn read_server_keys(path: &Path) -> Result<Option<ServerKeys>, Box<dyn std::error::Error>> {
     let contents = match fs::read(path) {
         Ok(contents) => contents,
@@ -71,7 +97,6 @@ fn read_server_keys(path: &Path) -> Result<Option<ServerKeys>, Box<dyn std::erro
 /// Reads this installation's keys, creating them on first launch. A key file
 /// that exists but cannot be read is an error, never a reason to create new
 /// keys: the passwords already stored can only be decrypted with the old ones.
-#[cfg(not(debug_assertions))]
 fn load_or_create_server_keys(data_dir: &Path) -> Result<ServerKeys, Box<dyn std::error::Error>> {
     let path = data_dir.join(SERVER_KEYS_FILE);
     if let Some(keys) = read_server_keys(&path)? {
@@ -127,45 +152,246 @@ fn load_or_create_server_keys(data_dir: &Path) -> Result<ServerKeys, Box<dyn std
     }
 }
 
-/// Binds to a random port assigned by the OS, records it, then releases the
-/// listener. There is a brief TOCTOU window before Bun binds the same port;
-/// if the port is stolen, `wait_for_server` will time out and the error is
-/// reported to the user.
-#[cfg(not(debug_assertions))]
-fn find_free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("failed to bind to any port");
-    listener.local_addr().unwrap().port()
+fn connection_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = app.path().app_config_dir().map_err(|error| error.to_string())?;
+    Ok(directory.join(CONNECTION_FILE))
+}
+
+/// `None` until the user has chosen on the start page.
+fn read_connection(path: &Path) -> Result<Option<Connection>, String> {
+    let contents = match fs::read(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
+    };
+    serde_json::from_slice(&contents)
+        .map(Some)
+        .map_err(|error| format!("{} is not a valid connection file: {error}", path.display()))
+}
+
+fn write_connection(path: &Path, connection: &Connection) -> Result<(), String> {
+    let write = || -> std::io::Result<()> {
+        if let Some(directory) = path.parent() {
+            fs::create_dir_all(directory)?;
+        }
+        // Renamed into place so a crash mid-write cannot leave half a file.
+        let temporary_path = path.with_extension("json.tmp");
+        fs::write(&temporary_path, serde_json::to_vec_pretty(connection)?)?;
+        fs::rename(&temporary_path, path)
+    };
+    write().map_err(|error| format!("Could not save the connection to {}: {error}", path.display()))
+}
+
+/// The origin a server address points at. An address without a scheme is
+/// taken as HTTPS; path, query and credentials are dropped, because the mail
+/// app is always served from the root of its origin.
+fn server_base_url(address: &str) -> Result<Url, String> {
+    let address = address.trim();
+    if address.is_empty() {
+        return Err("Enter the address of the server.".to_string());
+    }
+    let with_scheme = if address.contains("://") {
+        address.to_string()
+    } else {
+        format!("https://{address}")
+    };
+    let invalid = || format!("\"{address}\" is not a web address. It should look like https://mail.example.com.");
+    let mut url = Url::parse(&with_scheme).map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err(invalid());
+    }
+    url.set_path("/");
+    url.set_query(None);
+    url.set_fragment(None);
+    // Neither setter can fail for an HTTP(S) URL with a host.
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    Ok(url)
+}
+
+/// The bundled start page. Tauri serves bundled files from a custom scheme,
+/// except on Windows, whose webview only offers an HTTP host for them.
+fn start_page_url(change: bool) -> Url {
+    let origin = if cfg!(windows) {
+        "http://tauri.localhost/"
+    } else {
+        "tauri://localhost/"
+    };
+    let mut url = Url::parse(origin).expect("the start page URL is valid");
+    // Tells the page to ask instead of opening the saved connection again.
+    if change {
+        url.set_fragment(Some("change"));
+    }
+    url
+}
+
+fn main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    app.get_webview_window(MAIN_WINDOW)
+        .ok_or_else(|| "The main window is closed.".to_string())
+}
+
+/// Binds to a random port assigned by the OS, then releases the listener.
+/// There is a brief TOCTOU window before Bun binds the same port; if the port
+/// is stolen, `wait_for_server` times out and the start page reports it.
+fn find_free_port() -> std::io::Result<u16> {
+    Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
 
 /// Polls until a TCP connection to 127.0.0.1:{port} succeeds (server is up)
 /// or the timeout is reached.
-#[cfg(not(debug_assertions))]
-fn wait_for_server(port: u16, timeout: std::time::Duration) -> bool {
-    let deadline = std::time::Instant::now() + timeout;
-    while std::time::Instant::now() < deadline {
+fn wait_for_server(port: u16, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
         if std::net::TcpStream::connect(format!("127.0.0.1:{port}")).is_ok() {
             return true;
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200));
     }
     false
 }
 
+/// Starts the bundled server on a free port. It runs the standalone Next.js
+/// build that build-desktop.sh copies into the app's resources.
+fn spawn_local_server(app: &AppHandle) -> Result<LocalServer, Box<dyn std::error::Error>> {
+    let port = find_free_port()?;
+    let server_js = app.path().resource_dir()?.join("standalone").join("server.js");
+
+    // macOS: ~/Library/Application Support/com.noctuamail.app
+    // Linux: ~/.local/share/com.noctuamail.app
+    // Windows: %APPDATA%\com.noctuamail.app
+    let data_dir = app.path().app_data_dir()?;
+    // The server reads this path from an environment variable, and Bun
+    // decodes those as UTF-8. Any other path would reach it altered, so its
+    // data would end up apart from the keys.
+    let data_dir_utf8 = data_dir
+        .to_str()
+        .ok_or_else(|| format!("the data directory {} is not valid UTF-8", data_dir.display()))?;
+    let server_keys = load_or_create_server_keys(&data_dir)?;
+
+    // The event receiver is dropped at once: the plugin's channel holds a
+    // single message, so an unread receiver would block the server as soon as
+    // its output pipe fills up.
+    let (_, process) = app
+        .shell()
+        .sidecar("bun")?
+        .args([&server_js])
+        .env("PORT", port.to_string())
+        .env("HOSTNAME", "127.0.0.1")
+        .env("NODE_ENV", "production")
+        .env("APP_ENV_LABEL", "Desktop")
+        // Desktop-specific behaviour: skip invite codes on signup, and store
+        // IMAP credentials in the local DB by default.
+        .env("NOCTUA_DESKTOP_MODE", "true")
+        .env("IMAP_CREDENTIALS_STORAGE", "db")
+        .env("IMAP_SECRET_KEY", &server_keys.imap_secret_key)
+        .env("SESSION_SEAL_KEY", &server_keys.session_seal_key)
+        .env("NOCTUA_DATA_DIR", data_dir_utf8)
+        .spawn()?;
+    Ok(LocalServer { process, port })
+}
+
+fn stop_local_server(app: &AppHandle) {
+    if let Some(server) = app.state::<ShellState>().local_server.lock().unwrap().take() {
+        // Fails only when the process has already exited.
+        let _ = server.process.kill();
+    }
+}
+
+/// Returns the bundled server's origin once it accepts connections, starting
+/// the server unless it already runs.
+fn start_local_server(app: &AppHandle) -> Result<Url, String> {
+    let port = {
+        let state = app.state::<ShellState>();
+        let mut local_server = state.local_server.lock().unwrap();
+        match local_server.as_ref() {
+            Some(server) => server.port,
+            None => {
+                let server = spawn_local_server(app)
+                    .map_err(|error| format!("The local server could not be started: {error}"))?;
+                let port = server.port;
+                *local_server = Some(server);
+                port
+            }
+        }
+    };
+    if !wait_for_server(port, Duration::from_secs(30)) {
+        // Stopped so that the next attempt starts a new process instead of
+        // waiting for this one again.
+        stop_local_server(app);
+        return Err("The local server did not start within 30 seconds.".to_string());
+    }
+    Ok(Url::parse(&format!("http://127.0.0.1:{port}/")).expect("the local server URL is valid"))
+}
+
+/// Lets the mail pages served from `base` open windows and set their titles.
+/// They are not bundled with the app, and Tauri refuses commands from such
+/// pages unless a capability names their origin.
+fn allow_window_commands(app: &AppHandle, base: &Url) -> tauri::Result<()> {
+    let origin = base.origin().ascii_serialization();
+    let state = app.state::<ShellState>();
+    let mut origins = state.window_command_origins.lock().unwrap();
+    if origins.contains(&origin) {
+        return Ok(());
+    }
+    app.add_capability(
+        CapabilityBuilder::new(format!("mail-pages-{}", origins.len()))
+            .remote(origin.clone())
+            // `tauri dev` counts the pages of devUrl as bundled ones.
+            .local(tauri::is_dev())
+            .windows([MAIN_WINDOW, "noctua-popup-*"])
+            .permission("allow-open-detached-window")
+            .permission("allow-set-window-title"),
+    )?;
+    origins.insert(origin);
+    Ok(())
+}
+
+/// Loads the mail app served from `base` in the main window.
+fn show_mail_app(app: &AppHandle, base: Url) -> Result<(), String> {
+    let previous = app.state::<ShellState>().base_url.lock().unwrap().replace(base.clone());
+    if previous.as_ref() != Some(&base) {
+        // Windows opened from the previous connection would keep showing its pages.
+        for (label, window) in app.webview_windows() {
+            if label != MAIN_WINDOW {
+                let _ = window.close();
+            }
+        }
+    }
+    main_window(app)?.navigate(base).map_err(|error| error.to_string())
+}
+
+/// Points the app at `connection`: starts or stops the bundled server as
+/// needed, then loads the mail app.
+fn open_connection(app: &AppHandle, connection: &Connection) -> Result<(), String> {
+    let base = match connection {
+        Connection::Local => start_local_server(app)?,
+        Connection::Server { url } => {
+            let base = server_base_url(url)?;
+            stop_local_server(app);
+            base
+        }
+    };
+    allow_window_commands(app, &base).map_err(|error| error.to_string())?;
+    show_mail_app(app, base)
+}
+
 /// Resolves a URL for a new WebviewWindow. App-relative paths (e.g.
-/// "/message/window?…") are turned into `WebviewUrl::External` pointing at the
-/// local sidecar server. Fully-qualified http(s) URLs are passed through as
-/// `WebviewUrl::External`. Unrecognised schemes (blob:, data:, etc.) are
-/// rejected with an error.
-fn resolve_webview_url(url: &str, server_port: Option<u16>) -> Result<tauri::WebviewUrl, String> {
+/// "/message/window?…") are resolved against the server in use. Fully
+/// qualified http(s) URLs are passed through. Other schemes (blob:, data:,
+/// etc.) are rejected with an error.
+fn resolve_webview_url(url: &str, base: Option<&Url>) -> Result<tauri::WebviewUrl, String> {
     if url.starts_with("http://") || url.starts_with("https://") {
-        tauri::Url::parse(url)
+        Url::parse(url)
             .map(tauri::WebviewUrl::External)
             .map_err(|e| format!("Invalid URL \"{url}\": {e}"))
     } else if url.starts_with('/') || !url.contains("://") {
-        // App-relative path — resolve against the local sidecar server.
-        let port = server_port.ok_or_else(|| "Server port not available yet".to_string())?;
-        let absolute = format!("http://127.0.0.1:{port}{}", if url.starts_with('/') { url.to_string() } else { format!("/{url}") });
-        tauri::Url::parse(&absolute)
+        let base = base.ok_or_else(|| "No mail server is connected yet".to_string())?;
+        // Appended to the origin rather than resolved against it: resolving
+        // would follow a scheme ("data:…") or a host ("//…") in `url` away
+        // from the server.
+        let separator = if url.starts_with('/') { "" } else { "/" };
+        let absolute = format!("{}{separator}{url}", base.origin().ascii_serialization());
+        Url::parse(&absolute)
             .map(tauri::WebviewUrl::External)
             .map_err(|e| format!("Invalid resolved URL \"{absolute}\": {e}"))
     } else {
@@ -178,21 +404,21 @@ fn resolve_webview_url(url: &str, server_port: Option<u16>) -> Result<tauri::Web
 /// "/message/window?messageId=...") or fully-qualified http(s) URLs.
 #[tauri::command]
 fn open_detached_window(
-    app: tauri::AppHandle,
+    app: AppHandle,
     label: String,
     url: String,
     width: u32,
     height: u32,
     title: Option<String>,
 ) -> Result<(), String> {
-    let port = app.state::<ServerPort>().0.lock().unwrap().to_owned();
-    let webview_url = resolve_webview_url(&url, port)?;
+    let base = app.state::<ShellState>().base_url.lock().unwrap().clone();
+    let webview_url = resolve_webview_url(&url, base.as_ref())?;
     // Titles the window before its page loads; pages that know more refine it
     // later via `set_window_title`.
     let title = title
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "Noctua Mail".to_owned());
+        .unwrap_or_else(|| APP_TITLE.to_owned());
 
     tauri::WebviewWindowBuilder::new(&app, label, webview_url)
         .title(title)
@@ -207,7 +433,7 @@ fn open_detached_window(
 /// Retitles the calling window. Tauri window titles are independent of
 /// `document.title`, so the frontend has to push every change explicitly.
 #[tauri::command]
-fn set_window_title(window: tauri::WebviewWindow, title: String) -> Result<(), String> {
+fn set_window_title(window: WebviewWindow, title: String) -> Result<(), String> {
     let title = title.trim();
     if title.is_empty() {
         return Ok(());
@@ -217,100 +443,213 @@ fn set_window_title(window: tauri::WebviewWindow, title: String) -> Result<(), S
         .map_err(|e| format!("Failed to set window title: {e}"))
 }
 
+#[tauri::command]
+fn connection_settings(app: AppHandle) -> ConnectionSettings {
+    match connection_file(&app).and_then(|path| read_connection(&path)) {
+        Ok(connection) => ConnectionSettings { connection, error: None },
+        Err(error) => ConnectionSettings {
+            connection: None,
+            error: Some(error),
+        },
+    }
+}
+
+/// Opens `connection` and keeps it as the choice for the next launch. The
+/// start page calls this with the user's choice, and with the saved one on
+/// every launch. Returns the connection as it was opened. Runs off the main
+/// thread, because starting the bundled server takes a moment.
+#[tauri::command(async)]
+fn connect(app: AppHandle, connection: Connection) -> Result<Connection, String> {
+    // Saved as the address the app will load, not as it was typed.
+    let connection = match connection {
+        Connection::Server { url } => Connection::Server {
+            url: server_base_url(&url)?.into(),
+        },
+        Connection::Local => Connection::Local,
+    };
+    let path = connection_file(&app)?;
+    if read_connection(&path).ok().flatten().as_ref() != Some(&connection) {
+        write_connection(&path, &connection)?;
+    }
+    open_connection(&app, &connection)?;
+    Ok(connection)
+}
+
+fn app_menu(handle: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let change = MenuItem::with_id(handle, CONNECTION_MENU_ID, "Connection…", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(handle)?;
+    if cfg!(target_os = "macos") {
+        let menu = Menu::default(handle)?;
+        // The first submenu is the application menu, which starts with
+        // "About" and a separator.
+        if let Some(application_menu) = menu.items()?.first().and_then(|item| item.as_submenu()) {
+            application_menu.insert_items(&[&change, &separator], 2)?;
+        }
+        Ok(menu)
+    } else {
+        // Windows have no menu bar on these platforms unless the app sets
+        // one; this one exists for the entry alone.
+        let quit = PredefinedMenuItem::quit(handle, None)?;
+        let file = Submenu::with_items(handle, "File", true, &[&change, &separator, &quit])?;
+        Menu::with_items(handle, &[&file])
+    }
+}
+
+fn on_menu_event(app: &AppHandle, event: MenuEvent) {
+    if event.id() != CONNECTION_MENU_ID {
+        return;
+    }
+    if let Ok(window) = main_window(app) {
+        // The title is the mail app's until the next page sets its own.
+        let _ = window.set_title(APP_TITLE);
+        let _ = window.navigate(start_page_url(true));
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
-        .invoke_handler(tauri::generate_handler![open_detached_window, set_window_title])
-        .manage(ServerPort(Mutex::new(None)));
+        .invoke_handler(tauri::generate_handler![
+            open_detached_window,
+            set_window_title,
+            connection_settings,
+            connect
+        ])
+        .manage(ShellState::default());
 
-    // Only register ServerProcess state in release builds (sidecar is not used in dev)
-    #[cfg(not(debug_assertions))]
-    let builder = builder.manage(ServerProcess(Mutex::new(None)));
+    // `tauri dev` loads devUrl and serves no bundled pages, so the menu entry
+    // would open nothing there.
+    let builder = if tauri::is_dev() {
+        builder
+    } else {
+        builder.menu(app_menu).on_menu_event(on_menu_event)
+    };
 
     builder
         .setup(|app| {
-            #[cfg(not(debug_assertions))]
-            {
-                let port = find_free_port();
-
-                // Store the port so open_detached_window can resolve relative URLs.
-                *app.state::<ServerPort>().0.lock().unwrap() = Some(port);
-
-                // Resolve the Next.js standalone server.js from the bundle's resource dir.
-                // build-desktop.sh copies .next/standalone → <Resources>/standalone/
-                let resource_dir = app.path().resource_dir()?;
-                let server_js = resource_dir.join("standalone").join("server.js");
-
-                // Resolve the OS-appropriate data directory for this app.
-                // On macOS: ~/Library/Application Support/com.noctuamail.app
-                // On Linux: ~/.local/share/com.noctuamail.app
-                // On Windows: %APPDATA%\com.noctuamail.app
-                let data_dir = app.path().app_data_dir()?;
-                // The server reads this path from an environment variable, and
-                // Bun decodes those as UTF-8. Any other path would reach it
-                // altered, so its data would end up apart from the keys.
-                let data_dir_utf8 = data_dir.to_str().ok_or_else(|| {
-                    format!(
-                        "the data directory {} is not valid UTF-8",
-                        data_dir.display()
-                    )
-                })?;
-                let server_keys = load_or_create_server_keys(&data_dir)?;
-
-                // Spawn the Bun sidecar with the Next.js server. The event
-                // receiver is dropped at once: the plugin's channel holds a
-                // single message, so an unread receiver would block the
-                // server as soon as its output pipe fills up.
-                let (_, child) = app
-                    .shell()
-                    .sidecar("bun")?
-                    .args([server_js.to_str().unwrap()])
-                    .env("PORT", port.to_string())
-                    .env("HOSTNAME", "127.0.0.1")
-                    .env("NODE_ENV", "production")
-                    .env("APP_ENV_LABEL", "Desktop")
-                    // Desktop-specific behaviour: skip invite codes on signup,
-                    // and store IMAP credentials in the local DB by default.
-                    .env("NOCTUA_DESKTOP_MODE", "true")
-                    .env("IMAP_CREDENTIALS_STORAGE", "db")
-                    .env("IMAP_SECRET_KEY", &server_keys.imap_secret_key)
-                    .env("SESSION_SEAL_KEY", &server_keys.session_seal_key)
-                    // Store all user data in the OS-appropriate app data directory.
-                    .env("NOCTUA_DATA_DIR", data_dir_utf8)
-                    .spawn()?;
-
-                // Keep the child alive in app state (dropping it would kill the process)
-                *app.state::<ServerProcess>().0.lock().unwrap() = Some(child);
-
-                // Wait for the sidecar server in a background thread to avoid
-                // blocking the main/event-loop thread during startup.
-                let app_handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    if !wait_for_server(port, std::time::Duration::from_secs(30)) {
-                        eprintln!("[noctua] server did not become ready within 30s");
-                    }
-                    // Navigate the pre-created (but hidden) main window to the
-                    // server URL, then show it.
-                    if let Some(window) = app_handle.get_webview_window("main") {
-                        let _ = window.navigate(
-                            tauri::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap(),
-                        );
-                        let _ = window.show();
-                    }
-                });
+            // A packaged build opens on the start page, which connects on its
+            // own. `tauri dev` opens on devUrl, the mail app's dev server,
+            // which is therefore connected from the start.
+            if tauri::is_dev() {
+                let base = app
+                    .config()
+                    .build
+                    .dev_url
+                    .clone()
+                    .ok_or("tauri.conf.json sets no devUrl")?;
+                allow_window_commands(app.handle(), &base)?;
+                *app.state::<ShellState>().base_url.lock().unwrap() = Some(base);
             }
-
-            // In dev mode the window is visible from the start (devUrl is loaded automatically).
-            // Store the dev server port so open_detached_window can resolve relative URLs.
-            #[cfg(debug_assertions)]
-            {
-                *app.state::<ServerPort>().0.lock().unwrap() = Some(3655);
-                let window = app.get_webview_window("main").unwrap();
-                window.show()?;
-            }
-
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running Noctua Mail");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_address_is_reduced_to_its_origin() {
+        for (address, expected) in [
+            ("mail.example.com", "https://mail.example.com/"),
+            ("mail.example.com:8443/inbox", "https://mail.example.com:8443/"),
+            ("  https://mail.example.com/login?next=1#top ", "https://mail.example.com/"),
+            ("http://192.0.2.10:3654", "http://192.0.2.10:3654/"),
+            ("https://user:secret@mail.example.com", "https://mail.example.com/"),
+        ] {
+            assert_eq!(server_base_url(address).unwrap().as_str(), expected, "{address:?}");
+        }
+    }
+
+    #[test]
+    fn unusable_server_addresses_are_rejected() {
+        for address in [
+            "",
+            "   ",
+            "https://",
+            "mail example.com",
+            "ftp://mail.example.com",
+            "file:///etc/hosts",
+            "javascript:alert(1)",
+        ] {
+            assert!(server_base_url(address).is_err(), "{address:?}");
+        }
+    }
+
+    #[test]
+    fn connection_round_trips_through_its_file() {
+        let directory = std::env::temp_dir().join(format!("noctua-connection-test-{}", std::process::id()));
+        let path = directory.join("nested").join(CONNECTION_FILE);
+        assert_eq!(read_connection(&path), Ok(None));
+
+        for connection in [
+            Connection::Local,
+            Connection::Server {
+                url: "https://mail.example.com/".to_string(),
+            },
+        ] {
+            write_connection(&path, &connection).unwrap();
+            assert_eq!(read_connection(&path), Ok(Some(connection)));
+        }
+
+        fs::write(&path, "{\"mode\":\"elsewhere\"}").unwrap();
+        assert!(read_connection(&path).is_err());
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn connection_file_uses_the_names_the_start_page_sends() {
+        assert_eq!(serde_json::to_string(&Connection::Local).unwrap(), r#"{"mode":"local"}"#);
+        assert_eq!(
+            serde_json::from_str::<Connection>(r#"{"mode":"server","url":"https://mail.example.com/"}"#).unwrap(),
+            Connection::Server {
+                url: "https://mail.example.com/".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn window_urls_resolve_against_the_server_in_use() {
+        let base = Url::parse("https://mail.example.com/").unwrap();
+        let resolved = |url: &str| match resolve_webview_url(url, Some(&base)) {
+            Ok(tauri::WebviewUrl::External(url)) => url.to_string(),
+            other => panic!("unexpected result for {url:?}: {other:?}"),
+        };
+        assert_eq!(resolved("/message/window?messageId=1"), "https://mail.example.com/message/window?messageId=1");
+        assert_eq!(resolved("compose/window"), "https://mail.example.com/compose/window");
+        assert_eq!(resolved("https://other.example.com/page"), "https://other.example.com/page");
+
+        assert!(resolve_webview_url("/message/window", None).is_err());
+        assert!(resolve_webview_url("blob://example", Some(&base)).is_err());
+    }
+
+    #[test]
+    fn app_relative_window_urls_cannot_leave_the_server() {
+        let base = Url::parse("https://mail.example.com/").unwrap();
+        for url in [
+            "//other.example.com/page",
+            "@other.example.com/page",
+            "data:text/html,page",
+            "javascript:alert(1)",
+            "file:/etc/hosts",
+        ] {
+            match resolve_webview_url(url, Some(&base)) {
+                Ok(tauri::WebviewUrl::External(resolved)) => {
+                    assert_eq!(resolved.origin(), base.origin(), "{url:?} became {resolved}");
+                }
+                other => panic!("unexpected result for {url:?}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn start_page_url_marks_a_requested_change() {
+        assert_eq!(start_page_url(false).fragment(), None);
+        assert_eq!(start_page_url(true).fragment(), Some("change"));
+    }
 }

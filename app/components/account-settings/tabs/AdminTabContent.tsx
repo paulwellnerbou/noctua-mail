@@ -3,7 +3,7 @@ import { Check, Copy } from "lucide-react";
 import { Button, Card, Flex, Text } from "@radix-ui/themes";
 import type { AccountDateFormat } from "@/lib/data";
 import { formatAccountMediumDateTime } from "@/lib/dateFormatting";
-import { useIsDesktop } from "@/lib/desktop";
+import { useIsDesktopServer } from "@/lib/desktop";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
 import { useCopyFeedback } from "@/app/components/useCopyFeedback";
 
@@ -219,7 +219,7 @@ export default function AdminTabContent({
     [copyToClipboard]
   );
 
-  const desktop = useIsDesktop();
+  const desktop = useIsDesktopServer();
 
   useEffect(() => {
     if (!isActive || !isAdminUser) return;

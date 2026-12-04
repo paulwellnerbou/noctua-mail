@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Noctua Mail</title>
+    <link rel="stylesheet" href="start.css" />
+  </head>
+  <body>
+    <main class="card">
+      <h1>Noctua Mail</h1>
+
+      <p id="progress" class="progress" role="status" hidden></p>
+
+      <form id="connection-form" hidden>
+        <fieldset>
+          <legend>Where is your mail kept?</legend>
+          <label class="option">
+            <input type="radio" name="mode" value="local" checked />
+            <span class="option-title">On this computer</span>
+            <span class="option-text">Noctua Mail fetches your mail and keeps it here.</span>
+          </label>
+          <label class="option">
+            <input type="radio" name="mode" value="server" />
+            <span class="option-title">On a server</span>
+            <span class="option-text">Use a Noctua Mail server that is already running.</span>
+          </label>
+        </fieldset>
+
+        <label id="address-field" class="field" hidden>
+          <span class="field-label">Server address</span>
+          <input
+            id="address"
+            type="text"
+            inputmode="url"
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="https://mail.example.com"
+          />
+        </label>
+
+        <p id="error" class="error" role="alert" hidden></p>
+
+        <div class="actions">
+          <button id="cancel" type="button" class="secondary" hidden>Cancel</button>
+          <button type="submit">Continue</button>
+        </div>
+      </form>
+    </main>
+    <script src="start.js"></script>
+  </body>
+</html>
