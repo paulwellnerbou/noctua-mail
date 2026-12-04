@@ -12,8 +12,9 @@ import { shouldIncludeSessionCredentials } from "@/lib/secret";
 
 const { getMcpTokenByHash, listMcpTokens, upsertAccount } = await dbModulePromise;
 
-const { DELETE } = await import("./[tokenId]/route");
-const { GET, POST } = await import("./route");
+const { DELETE } = await import("@/app/api/mcp-tokens/[tokenId]/route");
+const { GET } = await import("@/app/api/mcp-tokens/route");
+const { POST } = await import("./route");
 
 function buildAccount(accountId: string): Account {
   return {
@@ -85,12 +86,13 @@ describe("account MCP token routes", () => {
     expect(createResponse.status).toBe(201);
     const createBody = (await createResponse.json()) as {
       ok?: boolean;
-      token?: { id: string; label: string; expiresAt: number | null };
+      token?: { id: string; label: string; expiresAt: number | null; accountEmail?: string };
       secret?: string;
     };
     expect(createBody.ok).toBe(true);
     expect(createBody.token?.label).toBe("Claude Desktop");
     expect(createBody.token?.expiresAt).toBe(expiresAt);
+    expect(createBody.token?.accountEmail).toBe("owner@example.test");
     expect(createBody.secret?.startsWith("mcp_")).toBe(true);
 
     const stored = await getMcpTokenByHash(hashOpaqueToken(createBody.secret!));
@@ -110,12 +112,11 @@ describe("account MCP token routes", () => {
     }
 
     const listResponse = await GET(
-      new Request(`http://localhost/api/accounts/${accountId}/mcp-tokens`, {
+      new Request("http://localhost/api/mcp-tokens", {
         headers: {
           cookie: buildCookieHeader(buildSession(accountId, true))
         }
-      }),
-      { params: Promise.resolve({ accountId: accountId }) }
+      })
     );
     expect(listResponse.status).toBe(200);
     const listBody = (await listResponse.json()) as {
@@ -128,13 +129,13 @@ describe("account MCP token routes", () => {
     expect(listBody.secret).toBeUndefined();
 
     const deletedResponse = await DELETE(
-      new Request(`http://localhost/api/accounts/${accountId}/mcp-tokens/${createBody.token!.id}`, {
+      new Request(`http://localhost/api/mcp-tokens/${createBody.token!.id}`, {
         method: "DELETE",
         headers: {
           cookie: buildCookieHeader(buildSession(accountId, true))
         }
       }),
-      { params: Promise.resolve({ accountId: accountId, tokenId: createBody.token!.id }) }
+      { params: Promise.resolve({ tokenId: createBody.token!.id }) }
     );
     expect(deletedResponse.status).toBe(200);
     expect(await listMcpTokens(accountId)).toEqual([]);

@@ -144,10 +144,12 @@ export {
 export {
   deleteCalendarFeedToken,
   deleteMcpToken,
+  deleteMcpTokenForUser,
   getCalendarFeedTokenByHash,
   getMcpTokenByHash,
   insertCalendarFeedToken,
   insertMcpToken,
+  listActiveMcpTokensForUser,
   listCalendarFeedTokens,
   listMcpTokens,
   touchCalendarFeedTokenLastUsed,

@@ -1,4 +1,4 @@
-import type { AccessTokenMetadata } from "../data";
+import type { AccessTokenMetadata, AccountLabeledAccessTokenMetadata } from "../data";
 import { withDbWriteRetry } from "../dbWriteRetry";
 import { getDb } from "./connection";
 import { mapAccessTokenRow, type StoredAccessTokenRow } from "./rowParsers";
@@ -34,6 +34,39 @@ async function listAccessTokens(table: AccessTokenTable, accountId: string) {
     )
     .all(accountId) as StoredAccessTokenRow[];
   return rows.map(mapAccessTokenRow);
+}
+
+// A user manages the tokens they created, wherever they live, plus every token on an
+// account they can access, whoever created it.
+function userTokenScope(userId: string, accessibleAccountIds: string[]) {
+  return {
+    clause: `(t.createdByUserId = ? OR t.accountId IN (${accessibleAccountIds.map(() => "?").join(", ")}))`,
+    params: [userId, ...accessibleAccountIds]
+  };
+}
+
+async function listActiveAccessTokensForUser(
+  table: AccessTokenTable,
+  userId: string,
+  accessibleAccountIds: string[],
+  now: number
+): Promise<AccountLabeledAccessTokenMetadata[]> {
+  const db = await getDb();
+  const scope = userTokenScope(userId, accessibleAccountIds);
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.accountId, t.createdByUserId, t.label, t.tokenSuffix, t.createdAt, t.expiresAt,
+              t.lastUsedAt, a.email AS accountEmail
+       FROM ${table} t
+       JOIN accounts a ON a.id = t.accountId
+       WHERE ${scope.clause} AND (t.expiresAt IS NULL OR t.expiresAt >= ?)
+       ORDER BY t.createdAt DESC, t.id ASC`
+    )
+    .all(...scope.params, now) as Array<StoredAccessTokenRow & { accountEmail?: string | null }>;
+  return rows.map((row) => ({
+    ...mapAccessTokenRow(row),
+    accountEmail: String(row.accountEmail ?? "")
+  }));
 }
 
 async function getAccessTokenByHash(
@@ -105,6 +138,23 @@ async function deleteAccessToken(
   });
 }
 
+async function deleteAccessTokenForUser(
+  table: AccessTokenTable,
+  operation: string,
+  userId: string,
+  accessibleAccountIds: string[],
+  tokenId: string
+) {
+  return withDbWriteRetry(operation, async () => {
+    const db = await getDb();
+    const scope = userTokenScope(userId, accessibleAccountIds);
+    const result = db
+      .prepare(`DELETE FROM ${table} AS t WHERE t.id = ? AND ${scope.clause}`)
+      .run(tokenId, ...scope.params) as { changes?: number };
+    return Number(result?.changes ?? 0) > 0;
+  });
+}
+
 async function touchAccessTokenLastUsed(
   table: AccessTokenTable,
   operation: string,
@@ -121,6 +171,14 @@ export async function listMcpTokens(accountId: string) {
   return listAccessTokens("mcp_tokens", accountId);
 }
 
+export async function listActiveMcpTokensForUser(
+  userId: string,
+  accessibleAccountIds: string[],
+  now = Date.now()
+) {
+  return listActiveAccessTokensForUser("mcp_tokens", userId, accessibleAccountIds, now);
+}
+
 export async function getMcpTokenByHash(tokenHash: string): Promise<StoredMcpTokenRecord | null> {
   return getAccessTokenByHash("mcp_tokens", tokenHash);
 }
@@ -131,6 +189,20 @@ export async function insertMcpToken(params: InsertAccessTokenParams) {
 
 export async function deleteMcpToken(accountId: string, tokenId: string) {
   return deleteAccessToken("mcp_tokens", "deleteMcpToken", accountId, tokenId);
+}
+
+export async function deleteMcpTokenForUser(
+  userId: string,
+  accessibleAccountIds: string[],
+  tokenId: string
+) {
+  return deleteAccessTokenForUser(
+    "mcp_tokens",
+    "deleteMcpTokenForUser",
+    userId,
+    accessibleAccountIds,
+    tokenId
+  );
 }
 
 export async function touchMcpTokenLastUsed(tokenId: string, lastUsedAt = Date.now()) {

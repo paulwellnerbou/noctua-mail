@@ -254,8 +254,16 @@ export function buildAccountMcpTokensPath(
   return appendQuery(buildAccountApiPath(accountId, "/mcp-tokens"), query);
 }
 
-export function buildAccountMcpTokenPath(accountId: string, tokenId: string) {
-  return buildAccountApiPath(accountId, `/mcp-tokens/${encodeURIComponent(tokenId)}`);
+/**
+ * User-level: lists the MCP tokens the user created on any account, plus every token on
+ * accounts the user can access.
+ */
+export function buildMcpTokensPath() {
+  return "/api/mcp-tokens";
+}
+
+export function buildMcpTokenPath(tokenId: string) {
+  return `/api/mcp-tokens/${encodeURIComponent(tokenId)}`;
 }
 
 export function buildAccountReloginPath(accountId: string) {

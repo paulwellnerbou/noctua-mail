@@ -4,21 +4,23 @@ import { Badge, Button, Card, Flex, Text } from "@radix-ui/themes";
 import type { AccessTokenMetadata, AccountDateFormat } from "@/lib/data";
 import { formatAccountTimestampLabel } from "@/lib/dateFormatting";
 
-type Props = {
+type ListedToken = AccessTokenMetadata & { accountEmail?: string };
+
+type Props<Token extends ListedToken> = {
   title: string;
   loadingText: string;
   emptyText: string;
   /** Leads into the visible end of the secret, e.g. "Token ending in". */
   suffixLabel: string;
-  tokens: AccessTokenMetadata[];
+  tokens: Token[];
   loading: boolean;
   deletingId: string;
   showExpiry?: boolean;
   accountDateFormat?: AccountDateFormat;
-  onDelete: (tokenId: string) => void;
+  onDelete: (token: Token) => void;
 };
 
-export default function AccessTokenList({
+export default function AccessTokenList<Token extends ListedToken>({
   title,
   loadingText,
   emptyText,
@@ -29,7 +31,7 @@ export default function AccessTokenList({
   showExpiry = true,
   accountDateFormat,
   onDelete
-}: Props) {
+}: Props<Token>) {
   return (
     <Flex direction="column" gap="3">
       <Flex align="center" justify="between">
@@ -58,11 +60,16 @@ export default function AccessTokenList({
                   color="red"
                   variant="soft"
                   disabled={deletingId === token.id}
-                  onClick={() => onDelete(token.id)}
+                  onClick={() => onDelete(token)}
                 >
                   {deletingId === token.id ? "Deleting..." : "Delete"}
                 </Button>
               </Flex>
+              {token.accountEmail && (
+                <Text size="1" color="gray">
+                  Account: {token.accountEmail}
+                </Text>
+              )}
               <Text size="1" color="gray">
                 Created: {formatAccountTimestampLabel(token.createdAt, accountDateFormat)}
               </Text>
