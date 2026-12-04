@@ -13,7 +13,8 @@ import { shouldIncludeSessionCredentials } from "@/lib/secret";
 const { getMcpTokenByHash, listMcpTokens, upsertAccount } = await dbModulePromise;
 
 const { DELETE } = await import("@/app/api/mcp-tokens/[tokenId]/route");
-const { GET, POST } = await import("./route");
+const { GET } = await import("@/app/api/mcp-tokens/route");
+const { POST } = await import("./route");
 
 function buildAccount(accountId: string): Account {
   return {
@@ -111,12 +112,11 @@ describe("account MCP token routes", () => {
     }
 
     const listResponse = await GET(
-      new Request(`http://localhost/api/accounts/${accountId}/mcp-tokens`, {
+      new Request("http://localhost/api/mcp-tokens", {
         headers: {
           cookie: buildCookieHeader(buildSession(accountId, true))
         }
-      }),
-      { params: Promise.resolve({ accountId: accountId }) }
+      })
     );
     expect(listResponse.status).toBe(200);
     const listBody = (await listResponse.json()) as {

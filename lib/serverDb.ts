@@ -63,11 +63,6 @@ export async function insertMcpToken(...args: Parameters<ServerDbModule["insertM
   return db.insertMcpToken(...args);
 }
 
-export async function listMcpTokens(...args: Parameters<ServerDbModule["listMcpTokens"]>) {
-  const db = await loadServerDb();
-  return db.listMcpTokens(...args);
-}
-
 export async function listActiveMcpTokensForUser(
   ...args: Parameters<ServerDbModule["listActiveMcpTokensForUser"]>
 ) {

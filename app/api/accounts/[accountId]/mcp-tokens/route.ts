@@ -1,13 +1,10 @@
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
-import {
-  listAccessTokensResponse,
-  parseAccessTokenLabel
-} from "@/app/api/_helpers/accessTokenRoutes";
+import { parseAccessTokenLabel } from "@/app/api/_helpers/accessTokenRoutes";
 import { getAccountIdFromParams, requireAccountContext, type AccountRouteParams } from "@/app/api/_helpers/accountContext";
 import { createMcpAccessToken } from "@/lib/auth";
 import type { AccountLabeledAccessTokenMetadata } from "@/lib/data";
-import { insertMcpToken, listMcpTokens } from "@/lib/serverDb";
+import { insertMcpToken } from "@/lib/serverDb";
 
 type CreateTokenBody = {
   label?: string;
@@ -19,10 +16,6 @@ function normalizeExpiresAt(value: unknown) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return Number.NaN;
   return Math.floor(parsed);
-}
-
-export async function GET(request: Request, routeParams: AccountRouteParams) {
-  return listAccessTokensResponse(request, routeParams, listMcpTokens);
 }
 
 export async function POST(request: Request, { params }: AccountRouteParams) {
