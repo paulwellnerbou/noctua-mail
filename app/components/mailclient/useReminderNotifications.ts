@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Account, CalendarEvent } from "@/lib/data";
 import { formatAccountMediumDateTime } from "@/lib/dateFormatting";
 import { buildAccountCalendarEventsPath } from "@/lib/accountApiPaths";
+import { isDesktopShell } from "@/lib/desktop";
+import { type NotificationTarget, showDesktopNotification } from "@/lib/ui/desktopNotifications";
 import { expandCalendarEventForRange } from "@/lib/calendarOccurrences";
 import { CALENDAR_EVENTS_UPDATED_EVENT } from "@/app/components/calendar/calendarEventsClient";
 import type { ExceptionEntry } from "./types";
@@ -147,21 +149,25 @@ export function useReminderNotifications({
       tag: string,
       opts?: { messageId?: string | null; accountId?: string | null; url?: string }
     ): Promise<boolean> => {
-      if (typeof window === "undefined" || !("Notification" in window)) return false;
+      if (typeof window === "undefined") return false;
+      const target: NotificationTarget = {
+        url: opts?.url ?? buildNotificationUrl(opts?.messageId, opts?.accountId),
+        messageId: opts?.messageId ?? null,
+        accountId: opts?.accountId ?? null
+      };
+      // The desktop app shows notifications itself: its webview refuses the
+      // web permission without asking the user (at least on macOS).
+      if (isDesktopShell()) return showDesktopNotification(title, body, target);
+      if (!("Notification" in window)) return false;
       const permission = await ensureNotificationPermission();
       console.info("[noctua] notification permission", permission);
       if (permission !== "granted") return false;
-      const targetUrl = opts?.url ?? buildNotificationUrl(opts?.messageId, opts?.accountId);
       const notificationOptions = {
         body,
         tag,
         icon: "/icons/icon-192.png",
         badge: "/favicon.png",
-        data: {
-          url: targetUrl,
-          messageId: opts?.messageId ?? null,
-          accountId: opts?.accountId ?? null
-        }
+        data: target
       };
       try {
         if ("serviceWorker" in navigator) {
@@ -179,7 +185,7 @@ export function useReminderNotifications({
         const notification = new Notification(title, notificationOptions);
         notification.onclick = () => {
           window.focus();
-          window.location.assign(targetUrl);
+          window.location.assign(target.url);
         };
         return true;
       } catch (error) {
@@ -189,7 +195,7 @@ export function useReminderNotifications({
           const fallback = new Notification(title, notificationOptions);
           fallback.onclick = () => {
             window.focus();
-            window.location.assign(targetUrl);
+            window.location.assign(target.url);
           };
           return true;
         } catch (fallbackError) {

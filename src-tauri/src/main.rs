@@ -15,6 +15,7 @@ use tauri::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
     AppHandle, Manager, Url, WebviewWindow,
 };
+use tauri_plugin_notification::{ActionPerformed, NotificationExt};
 use tauri_plugin_shell::{process::CommandChild, ShellExt};
 
 const APP_TITLE: &str = "Noctua Mail";
@@ -22,6 +23,17 @@ const MAIN_WINDOW: &str = "main";
 const CONNECTION_MENU_ID: &str = "connection";
 const CONNECTION_FILE: &str = "connection.json";
 const SERVER_KEYS_FILE: &str = "server-keys.json";
+/// The DOM event that tells a mail page which notification was clicked. The
+/// web app's service worker posts a message of the same name for the same.
+const NOTIFICATION_OPEN_EVENT: &str = "noctua:notification-open";
+/// Where a notification keeps the origin of the page that raised it.
+const NOTIFICATION_ORIGIN: &str = "origin";
+/// Where a notification keeps what a click on it opens.
+const NOTIFICATION_TARGET: &str = "target";
+/// The notification plugin puts a script into every page that asks the shell
+/// whether notifications are permitted. Pages get none of the plugin's other
+/// commands, but refusing this one would leave a failed call in each page.
+const NOTIFICATION_PROBE_PERMISSION: &str = "notification:allow-is-permission-granted";
 
 /// Where the mail app is served from. The user chooses on the start page.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -44,8 +56,8 @@ struct ShellState {
     /// Origin of the mail app in use. App-relative window URLs resolve against it.
     base_url: Mutex<Option<Url>>,
     local_server: Mutex<Option<LocalServer>>,
-    /// Origins whose pages already hold the window capability.
-    window_command_origins: Mutex<HashSet<String>>,
+    /// Origins whose pages already hold the mail page capability.
+    mail_page_origins: Mutex<HashSet<String>>,
 }
 
 /// The saved choice as the start page gets it.
@@ -230,6 +242,12 @@ fn main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .ok_or_else(|| "The main window is closed.".to_string())
 }
 
+fn bring_forward(window: &WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 /// Binds to a random port assigned by the OS, then releases the listener.
 /// There is a brief TOCTOU window before Bun binds the same port; if the port
 /// is stolen, `wait_for_server` times out and the start page reports it.
@@ -323,13 +341,13 @@ fn start_local_server(app: &AppHandle) -> Result<Url, String> {
     Ok(Url::parse(&format!("http://127.0.0.1:{port}/")).expect("the local server URL is valid"))
 }
 
-/// Lets the mail pages served from `base` open windows and set their titles.
-/// They are not bundled with the app, and Tauri refuses commands from such
-/// pages unless a capability names their origin.
-fn allow_window_commands(app: &AppHandle, base: &Url) -> tauri::Result<()> {
+/// Lets the mail pages served from `base` open windows, set their titles and
+/// show notifications. They are not bundled with the app, and Tauri refuses
+/// commands from such pages unless a capability names their origin.
+fn allow_mail_page_commands(app: &AppHandle, base: &Url) -> tauri::Result<()> {
     let origin = base.origin().ascii_serialization();
     let state = app.state::<ShellState>();
-    let mut origins = state.window_command_origins.lock().unwrap();
+    let mut origins = state.mail_page_origins.lock().unwrap();
     if origins.contains(&origin) {
         return Ok(());
     }
@@ -340,7 +358,9 @@ fn allow_window_commands(app: &AppHandle, base: &Url) -> tauri::Result<()> {
             .local(tauri::is_dev())
             .windows([MAIN_WINDOW, "noctua-popup-*"])
             .permission("allow-open-detached-window")
-            .permission("allow-set-window-title"),
+            .permission("allow-set-window-title")
+            .permission("allow-show-notification")
+            .permission(NOTIFICATION_PROBE_PERMISSION),
     )?;
     origins.insert(origin);
     Ok(())
@@ -371,7 +391,7 @@ fn open_connection(app: &AppHandle, connection: &Connection) -> Result<(), Strin
             base
         }
     };
-    allow_window_commands(app, &base).map_err(|error| error.to_string())?;
+    allow_mail_page_commands(app, &base).map_err(|error| error.to_string())?;
     show_mail_app(app, base)
 }
 
@@ -443,6 +463,65 @@ fn set_window_title(window: WebviewWindow, title: String) -> Result<(), String> 
         .map_err(|e| format!("Failed to set window title: {e}"))
 }
 
+/// Shows a system notification for the calling mail page. `target` says what
+/// a click on it opens. The shell does not read it: `on_notification_action`
+/// hands it back to the page.
+#[tauri::command]
+fn show_notification(
+    app: AppHandle,
+    window: WebviewWindow,
+    title: String,
+    body: String,
+    target: serde_json::Value,
+) -> Result<(), String> {
+    let page = window.url().map_err(|error| error.to_string())?;
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .extra(NOTIFICATION_ORIGIN, page.origin().ascii_serialization())
+        .extra(NOTIFICATION_TARGET, target)
+        .show()
+        .map_err(|error| format!("Failed to show the notification: {error}"))
+}
+
+/// What the clicked notification opens, if `page` comes from the server that
+/// raised it. A notification outlives its page, and the app may have been
+/// connected to another server since.
+fn clicked_target<'a>(performed: &'a ActionPerformed, page: &Url) -> Option<&'a serde_json::Value> {
+    let extra = performed.notification()?.extra();
+    let origin = Url::parse(extra.get(NOTIFICATION_ORIGIN)?.as_str()?).ok()?.origin();
+    if origin != page.origin() {
+        return None;
+    }
+    extra.get(NOTIFICATION_TARGET)
+}
+
+/// Script that raises `NOTIFICATION_OPEN_EVENT` in a page, with `target` as
+/// the event's detail.
+fn notification_open_script(target: &serde_json::Value) -> String {
+    // JSON is valid JavaScript, so neither value needs escaping.
+    let event = serde_json::Value::from(NOTIFICATION_OPEN_EVENT);
+    format!("window.dispatchEvent(new CustomEvent({event}, {{ detail: {target} }}));")
+}
+
+/// A click on a notification brings the main window forward and tells its
+/// page what to open.
+fn on_notification_action(app: &AppHandle, performed: &ActionPerformed) {
+    // "tap" is the click on the notification itself.
+    if performed.action_id() != "tap" {
+        return;
+    }
+    let Ok(window) = main_window(app) else {
+        return;
+    };
+    bring_forward(&window);
+    let page = window.url().ok();
+    if let Some(target) = page.as_ref().and_then(|page| clicked_target(performed, page)) {
+        let _ = window.eval(notification_open_script(target));
+    }
+}
+
 #[tauri::command]
 fn connection_settings(app: AppHandle) -> ConnectionSettings {
     match connection_file(&app).and_then(|path| read_connection(&path)) {
@@ -503,18 +582,18 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
         // The title is the mail app's until the next page sets its own.
         let _ = window.set_title(APP_TITLE);
         let _ = window.navigate(start_page_url(true));
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        bring_forward(&window);
     }
 }
 
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             open_detached_window,
             set_window_title,
+            show_notification,
             connection_settings,
             connect
         ])
@@ -530,6 +609,12 @@ fn main() {
 
     builder
         .setup(|app| {
+            // Registered before any page loads: the plugin reports clicks only
+            // for notifications shown while a handler exists.
+            let handle = app.handle().clone();
+            app.notification()
+                .on_action(move |performed| on_notification_action(&handle, performed))?;
+
             // A packaged build opens on the start page, which connects on its
             // own. `tauri dev` opens on devUrl, the mail app's dev server,
             // which is therefore connected from the start.
@@ -540,7 +625,7 @@ fn main() {
                     .dev_url
                     .clone()
                     .ok_or("tauri.conf.json sets no devUrl")?;
-                allow_window_commands(app.handle(), &base)?;
+                allow_mail_page_commands(app.handle(), &base)?;
                 *app.state::<ShellState>().base_url.lock().unwrap() = Some(base);
             }
             Ok(())
@@ -651,5 +736,72 @@ mod tests {
     fn start_page_url_marks_a_requested_change() {
         assert_eq!(start_page_url(false).fragment(), None);
         assert_eq!(start_page_url(true).fragment(), Some("change"));
+    }
+
+    /// A click as the notification plugin reports it: the notification that
+    /// `show_notification` builds, in the plugin's own form.
+    fn click(origin: &str, target: &serde_json::Value) -> ActionPerformed {
+        let shown: tauri_plugin_notification::NotificationData = serde_json::from_value(serde_json::json!({
+            "title": "New mail",
+            "body": "Quarterly report",
+            "extra": { (NOTIFICATION_ORIGIN): origin, (NOTIFICATION_TARGET): target },
+        }))
+        .unwrap();
+        serde_json::from_value(serde_json::json!({
+            "actionId": "tap",
+            "inputValue": null,
+            "notification": shown,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_click_reaches_only_pages_of_the_server_that_raised_the_notification() {
+        let target = serde_json::json!({
+            "url": "/?accountId=a1&messageId=%3Cm1%40example.com%3E",
+            "messageId": "<m1@example.com>",
+            "accountId": "a1",
+        });
+        let performed = click("https://mail.example.com", &target);
+        let page = |url: &str| Url::parse(url).unwrap();
+
+        assert_eq!(
+            clicked_target(&performed, &page("https://mail.example.com/?folder=inbox")),
+            Some(&target)
+        );
+        for other in [
+            "https://other.example.com/",
+            "http://mail.example.com/",
+            "https://mail.example.com:8443/",
+            "tauri://localhost/",
+        ] {
+            assert_eq!(clicked_target(&performed, &page(other)), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_click_without_a_usable_origin_reaches_no_page() {
+        let target = serde_json::json!({ "url": "/" });
+        let start_page = start_page_url(false);
+        // Pages outside HTTP(S) have no origin of their own; two of them must
+        // not pass for the same server.
+        for origin in ["null", "", "tauri://localhost"] {
+            assert_eq!(clicked_target(&click(origin, &target), &start_page), None, "{origin:?}");
+        }
+    }
+
+    #[test]
+    fn notification_open_script_passes_the_target_as_data() {
+        let target = serde_json::json!({
+            "url": "/?q=</script>`${alert(1)}`\u{2028}",
+            "messageId": "<quote\"apostrophe'backslash\\@example.com>",
+            "accountId": null,
+        });
+        let script = notification_open_script(&target);
+        let detail = script
+            .strip_prefix("window.dispatchEvent(new CustomEvent(\"noctua:notification-open\", { detail: ")
+            .and_then(|rest| rest.strip_suffix(" }));"))
+            .unwrap_or_else(|| panic!("unexpected script: {script}"));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(detail).unwrap(), target);
     }
 }

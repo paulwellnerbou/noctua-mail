@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { isDesktopServer, isDesktopShell } from "./desktop";
+import { invokeDesktopCommand, isDesktopServer, isDesktopShell } from "./desktop";
 
 const globals = globalThis as Record<string, unknown>;
 const originalWindow = globals.window;
@@ -41,5 +41,31 @@ describe("desktop detection", () => {
   it("treats a page without runtime config as a hosted server", () => {
     globals.window = { __TAURI_INTERNALS__: {} };
     expect(isDesktopServer()).toBe(false);
+  });
+});
+
+describe("desktop shell commands", () => {
+  it("passes a command and its arguments to the shell", async () => {
+    const calls: unknown[][] = [];
+    globals.window = {
+      __TAURI_INTERNALS__: {
+        invoke: async (...call: unknown[]) => {
+          calls.push(call);
+          return "done";
+        }
+      }
+    };
+    expect(await invokeDesktopCommand("set_window_title", { title: "Inbox" })).toBe("done");
+    expect(calls).toEqual([["set_window_title", { title: "Inbox" }]]);
+  });
+
+  it("rejects outside the shell, where callers only handle a rejection", async () => {
+    globals.window = {};
+    const inBrowser = invokeDesktopCommand("set_window_title", { title: "Inbox" });
+    await expect(inBrowser).rejects.toThrow("Not in the desktop shell");
+
+    delete globals.window;
+    const onServer = invokeDesktopCommand("set_window_title", { title: "Inbox" });
+    await expect(onServer).rejects.toThrow("Not in the desktop shell");
   });
 });

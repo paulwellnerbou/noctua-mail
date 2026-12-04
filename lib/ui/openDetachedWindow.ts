@@ -1,4 +1,4 @@
-import { isDesktopShell } from "@/lib/desktop";
+import { invokeDesktopCommand, isDesktopShell } from "@/lib/desktop";
 
 type OpenDetachedWindowOptions = {
   width?: number;
@@ -10,10 +10,6 @@ type OpenDetachedWindowOptions = {
    * own `document.title`. Browsers ignore it — the page titles itself there.
    */
   title?: string;
-};
-
-type TauriInternals = {
-  invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 };
 
 export type DetachedWindowOpenResult = {
@@ -63,18 +59,19 @@ export function openDetachedWindow(
   // blob: and data: URLs are not supported by Tauri WebviewWindows, so fall
   // through to the regular window.open path for those.
   if (isDesktopShell() && !isUnsupportedTauriScheme(url)) {
-    const tauri = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
-    if (tauri?.invoke) {
-      const label = createDetachedWindowLabel();
-      tauri
-        .invoke("open_detached_window", { label, url, width, height, title: options.title })
-        .catch((err) => {
-          console.error("[noctua] open_detached_window failed:", err);
-        });
-      // Return a non-null truthy value so callers don't show "pop-up blocked"
-      // notices. Callers only check truthiness — no Window methods are called.
-      return {} as Window;
-    }
+    const label = createDetachedWindowLabel();
+    invokeDesktopCommand("open_detached_window", {
+      label,
+      url,
+      width,
+      height,
+      title: options.title
+    }).catch((err) => {
+      console.error("[noctua] open_detached_window failed:", err);
+    });
+    // Return a non-null truthy value so callers don't show "pop-up blocked"
+    // notices. Callers only check truthiness — no Window methods are called.
+    return {} as Window;
   }
 
   const left =
@@ -119,17 +116,19 @@ export function openDetachedWindowConfirmed(
   const { width, height } = resolveDetachedWindowSize(options);
 
   if (isDesktopShell() && !isUnsupportedTauriScheme(url)) {
-    const tauri = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
-    if (tauri?.invoke) {
-      const label = createDetachedWindowLabel();
-      return tauri
-        .invoke("open_detached_window", { label, url, width, height, title: options.title })
-        .then(() => ({ opened: true, window: null }))
-        .catch((error) => {
-          console.error("[noctua] open_detached_window failed:", error);
-          return { opened: false, window: null, error };
-        });
-    }
+    const label = createDetachedWindowLabel();
+    return invokeDesktopCommand("open_detached_window", {
+      label,
+      url,
+      width,
+      height,
+      title: options.title
+    })
+      .then(() => ({ opened: true, window: null }))
+      .catch((error) => {
+        console.error("[noctua] open_detached_window failed:", error);
+        return { opened: false, window: null, error };
+      });
   }
 
   const openedWindow = openDetachedWindow(url, options);

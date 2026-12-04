@@ -3,11 +3,32 @@ import { readRuntimeConfig } from "@/lib/runtimeConfig";
 
 /**
  * Returns true when the page runs inside the Tauri desktop shell, whichever
- * server it was loaded from. Decides how windows are opened and titled.
+ * server it was loaded from. Decides how windows are opened and titled and how
+ * notifications are shown.
  * Safe to call during SSR (returns false on the server).
  */
 export function isDesktopShell(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+type TauriInternals = {
+  invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+};
+
+/**
+ * Calls a command of the desktop shell (`src-tauri/src/main.rs`). Rejects
+ * outside the shell, so check `isDesktopShell()` first wherever a browser
+ * takes another path.
+ */
+export async function invokeDesktopCommand(
+  command: string,
+  args?: Record<string, unknown>
+): Promise<unknown> {
+  if (!isDesktopShell()) throw new Error(`Not in the desktop shell: cannot call ${command}`);
+  const { __TAURI_INTERNALS__: internals } = window as unknown as {
+    __TAURI_INTERNALS__: TauriInternals;
+  };
+  return internals.invoke(command, args);
 }
 
 /**

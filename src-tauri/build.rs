@@ -6,6 +6,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "open_detached_window",
             "set_window_title",
+            "show_notification",
             "connection_settings",
             "connect",
         ]),
