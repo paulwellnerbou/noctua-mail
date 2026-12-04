@@ -39,6 +39,19 @@ echo "[desktop-build] Step 3/5 — Assembling standalone directory..."
 rm -rf .next/standalone/.next/static .next/standalone/public
 cp -r .next/static   .next/standalone/.next/static
 cp -r public          .next/standalone/public
+# The file tracer matches Cargo output and earlier bundles under
+# src-tauri/target. next.config.ts excludes them, but Next does not apply that
+# to the trace of instrumentation.ts, which still copies them into the
+# standalone directory. Kept, every build would bundle the one before it.
+rm -rf .next/standalone/src-tauri
+# next build links every serverExternalPackages entry into .next/node_modules,
+# and Tauri leaves symlinks out of the bundled resources. Each link is replaced
+# by a copy of its target so the packaged server can still resolve the module.
+find .next/standalone -type l -print0 | while IFS= read -r -d '' link; do
+  cp -RL "$link" "$link.resolved"
+  rm "$link"
+  mv "$link.resolved" "$link"
+done
 
 echo "[desktop-build] Step 4/5 — Copying Bun binary for sidecar..."
 # Tauri requires the sidecar binary to be named  <name>-<rust-target-triple>
