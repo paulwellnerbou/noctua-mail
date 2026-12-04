@@ -254,7 +254,10 @@ export function buildAccountMcpTokensPath(
   return appendQuery(buildAccountApiPath(accountId, "/mcp-tokens"), query);
 }
 
-/** User-level: lists every MCP token the user created, across all their accounts. */
+/**
+ * User-level: lists the MCP tokens the user created on any account, plus every token on
+ * accounts the user can access.
+ */
 export function buildMcpTokensPath() {
   return "/api/mcp-tokens";
 }

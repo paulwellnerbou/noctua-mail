@@ -143,6 +143,20 @@ describe("user MCP token routes", () => {
     expect(await listMcpTokens(formerAccount.id)).toEqual([]);
   });
 
+  test("lists and deletes the user's own token while they can access no account at all", async () => {
+    const userId = uniqueId("user");
+    const otherUserId = uniqueId("other-user");
+    const formerAccount = await createAccount(otherUserId);
+    const token = await createToken(formerAccount, userId);
+    const cookie = sessionCookie(userId, formerAccount.id);
+
+    const body = (await (await listTokens(cookie)).json()) as ListBody;
+
+    expect(body.tokens?.map((item) => item.id)).toEqual([token.id]);
+    expect((await deleteToken(token.id, cookie)).status).toBe(200);
+    expect(await listMcpTokens(formerAccount.id)).toEqual([]);
+  });
+
   test("deletes the user's token on an account other than the active one", async () => {
     const userId = uniqueId("user");
     const activeAccount = await createAccount(userId);
