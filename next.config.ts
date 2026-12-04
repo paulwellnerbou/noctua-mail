@@ -26,6 +26,13 @@ const nextConfig: NextConfig = {
     "/api/accounts/*/threads/recompute": workerRuntimeTraceFiles,
     "/api/accounts/*/categories/recompute": workerRuntimeTraceFiles
   },
+  // Desktop builds leave Cargo output and copies of the server under
+  // src-tauri/target, and the tracer matches files there. Without this, every
+  // route's trace lists them. Next does not apply it to the trace of
+  // instrumentation.ts; build-desktop.sh removes what that one still copies.
+  outputFileTracingExcludes: {
+    "*": ["./src-tauri/**/*"]
+  },
   images: {
     qualities: [75, 85]
   },
