@@ -9,7 +9,6 @@ import {
   type ThreadNode,
   type VisibleMessageEntry
 } from "./listModel";
-import { isTopicSuggestionGroupKey } from "./topicSuggestionGroup";
 import type { MessageListSortBy } from "@/lib/messageListSort";
 
 type UseMessageListDerivedStateParams = {
@@ -48,14 +47,11 @@ export function mergeCollapsedGroupsWithMeta(
   prev: Record<string, boolean>,
   groupMeta: MessageGroupMeta[]
 ) {
-  const next: Record<string, boolean> = {};
+  // Keys missing from the server meta stay: the list builds groups the server
+  // never reports (Flagged, Done, topic suggestions).
+  const next = { ...prev };
   groupMeta.forEach((group) => {
-    next[group.key] = prev[group.key] ?? false;
-  });
-  Object.keys(prev).forEach((key) => {
-    if (isTopicSuggestionGroupKey(key) && !(key in next)) {
-      next[key] = prev[key];
-    }
+    next[group.key] ??= false;
   });
   return next;
 }
@@ -74,7 +70,8 @@ export function computeToggleAllGroupsState({
   const anyOpen = combinedGroups.some(
     (group) => !(collapsedGroups[group.key] ?? (group.variant === "topic-suggestions"))
   );
-  const next: Record<string, boolean> = {};
+  // Groups this view doesn't show keep their state.
+  const next = { ...collapsedGroups };
   // Include all keys known from groupMeta — for paginated groupings like sender/domain,
   // not every group has loaded messages yet. Setting the state here ensures groups that
   // materialize on later pages inherit the collapse-all decision.

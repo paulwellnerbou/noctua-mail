@@ -16,6 +16,23 @@ describe("mergeCollapsedGroupsWithMeta", () => {
       "topic-suggestions:topic-build": true
     });
   });
+
+  it("keeps collapsed groups the server meta does not list", () => {
+    expect(
+      mergeCollapsedGroupsWithMeta(
+        { Flagged: true, Done: true, Today: true },
+        [
+          { key: "Today", label: "Today", count: 4 },
+          { key: "Yesterday", label: "Yesterday", count: 2 }
+        ]
+      )
+    ).toEqual({
+      Flagged: true,
+      Done: true,
+      Today: true,
+      Yesterday: false
+    });
+  });
 });
 
 describe("computeToggleAllGroupsState", () => {
@@ -73,5 +90,23 @@ describe("computeToggleAllGroupsState", () => {
       "alice@example.com": true,
       Flagged: true
     });
+  });
+
+  it("leaves groups outside the current view untouched", () => {
+    const collapsedGroups = { Flagged: true, Today: true, Older: true };
+
+    const expanded = computeToggleAllGroupsState({
+      groupMeta: [{ key: "Today" }, { key: "Older" }],
+      combinedGroups: [{ key: "Today" }, { key: "Older" }],
+      collapsedGroups
+    });
+    expect(expanded).toEqual({ Flagged: true, Today: false, Older: false });
+
+    const collapsed = computeToggleAllGroupsState({
+      groupMeta: [{ key: "Today" }, { key: "Older" }],
+      combinedGroups: [{ key: "Today" }, { key: "Older" }],
+      collapsedGroups: expanded
+    });
+    expect(collapsed).toEqual({ Flagged: true, Today: true, Older: true });
   });
 });
