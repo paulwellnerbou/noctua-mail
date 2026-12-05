@@ -55,7 +55,7 @@ function CalendarWindowContent() {
     <AccountDateFormatProvider value={dateFormat}>
       <div className={styles.page}>
         <div className={styles.detailContainer} {...dropProps}>
-          <CalendarEventBrowser accountId={accountId} />
+          <CalendarEventBrowser accountId={accountId} showDownloadNotices />
           <CalendarDropOverlay isDragOver={isDragOver} status={status} onResetStatus={resetStatus} />
         </div>
       </div>

@@ -2,7 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     fs,
     io::Write,
     net::TcpListener,
@@ -13,7 +13,8 @@ use std::{
 use tauri::{
     ipc::CapabilityBuilder,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
-    AppHandle, Manager, Url, WebviewWindow,
+    webview::DownloadEvent,
+    AppHandle, Manager, Url, Webview, WebviewWindow,
 };
 use tauri_plugin_notification::{ActionPerformed, NotificationExt};
 use tauri_plugin_shell::{process::CommandChild, ShellExt};
@@ -34,6 +35,10 @@ const NOTIFICATION_TARGET: &str = "target";
 /// whether notifications are permitted. Pages get none of the plugin's other
 /// commands, but refusing this one would leave a failed call in each page.
 const NOTIFICATION_PROBE_PERMISSION: &str = "notification:allow-is-permission-granted";
+/// The DOM event that tells a page that a download it started has ended.
+const DOWNLOAD_FINISHED_EVENT: &str = "noctua:download-finished";
+/// How many saved downloads `reveal_download` can still show.
+const REVEALABLE_DOWNLOADS: usize = 50;
 
 /// Where the mail app is served from. The user chooses on the start page.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -51,6 +56,78 @@ struct LocalServer {
     port: u16,
 }
 
+/// A download as the shell knows it: which page started it and where the
+/// webview saves it.
+#[derive(Clone, Debug, PartialEq)]
+struct Download {
+    id: u32,
+    /// Label of the window whose page started it.
+    window: String,
+    /// Origin of that page, as `Origin::ascii_serialization` writes it.
+    origin: String,
+    url: String,
+    path: PathBuf,
+}
+
+/// The downloads of all windows. The webview reports a finished download by
+/// its URL alone, and on macOS without the path, so the shell remembers both
+/// from the start.
+#[derive(Default)]
+struct Downloads {
+    last_id: u32,
+    running: Vec<Download>,
+    /// Saved downloads, oldest first, for `reveal_download`.
+    saved: VecDeque<Download>,
+}
+
+impl Downloads {
+    fn start(&mut self, window: &str, origin: String, url: &Url, path: PathBuf) {
+        self.last_id += 1;
+        self.running.push(Download {
+            id: self.last_id,
+            window: window.to_owned(),
+            origin,
+            url: url.to_string(),
+            path,
+        });
+    }
+
+    /// Ends the oldest running download of `url` in `window` and returns it.
+    /// `saved_to` is the path the webview reports, where it reports one. A
+    /// download that succeeded stays known to `reveal_download`.
+    fn finish(
+        &mut self,
+        window: &str,
+        url: &Url,
+        saved_to: Option<PathBuf>,
+        success: bool,
+    ) -> Option<Download> {
+        let url = url.as_str();
+        let index = self
+            .running
+            .iter()
+            .position(|download| download.window == window && download.url == url)?;
+        let mut download = self.running.remove(index);
+        if let Some(path) = saved_to {
+            download.path = path;
+        }
+        if success {
+            if self.saved.len() == REVEALABLE_DOWNLOADS {
+                self.saved.pop_front();
+            }
+            self.saved.push_back(download.clone());
+        }
+        Some(download)
+    }
+
+    /// The saved download `id`, for a page of the server that started it.
+    fn saved(&self, id: u32, page: &Url) -> Option<&Download> {
+        self.saved
+            .iter()
+            .find(|download| download.id == id && is_page_of(&download.origin, page))
+    }
+}
+
 #[derive(Default)]
 struct ShellState {
     /// Origin of the mail app in use. App-relative window URLs resolve against it.
@@ -58,6 +135,7 @@ struct ShellState {
     local_server: Mutex<Option<LocalServer>>,
     /// Origins whose pages already hold the mail page capability.
     mail_page_origins: Mutex<HashSet<String>>,
+    downloads: Mutex<Downloads>,
 }
 
 /// The saved choice as the start page gets it.
@@ -341,9 +419,10 @@ fn start_local_server(app: &AppHandle) -> Result<Url, String> {
     Ok(Url::parse(&format!("http://127.0.0.1:{port}/")).expect("the local server URL is valid"))
 }
 
-/// Lets the mail pages served from `base` open windows, set their titles and
-/// show notifications. They are not bundled with the app, and Tauri refuses
-/// commands from such pages unless a capability names their origin.
+/// Lets the mail pages served from `base` open windows, set their titles,
+/// show notifications and show their downloads in the file manager. They are
+/// not bundled with the app, and Tauri refuses commands from such pages
+/// unless a capability names their origin.
 fn allow_mail_page_commands(app: &AppHandle, base: &Url) -> tauri::Result<()> {
     let origin = base.origin().ascii_serialization();
     let state = app.state::<ShellState>();
@@ -360,6 +439,7 @@ fn allow_mail_page_commands(app: &AppHandle, base: &Url) -> tauri::Result<()> {
             .permission("allow-open-detached-window")
             .permission("allow-set-window-title")
             .permission("allow-show-notification")
+            .permission("allow-reveal-download")
             .permission(NOTIFICATION_PROBE_PERMISSION),
     )?;
     origins.insert(origin);
@@ -444,6 +524,7 @@ fn open_detached_window(
         .title(title)
         .inner_size(f64::from(width), f64::from(height))
         .resizable(true)
+        .on_download(on_download)
         .build()
         .map_err(|e| format!("Failed to open window: {e}"))?;
 
@@ -490,19 +571,24 @@ fn show_notification(
 /// connected to another server since.
 fn clicked_target<'a>(performed: &'a ActionPerformed, page: &Url) -> Option<&'a serde_json::Value> {
     let extra = performed.notification()?.extra();
-    let origin = Url::parse(extra.get(NOTIFICATION_ORIGIN)?.as_str()?).ok()?.origin();
-    if origin != page.origin() {
+    if !is_page_of(extra.get(NOTIFICATION_ORIGIN)?.as_str()?, page) {
         return None;
     }
     extra.get(NOTIFICATION_TARGET)
 }
 
-/// Script that raises `NOTIFICATION_OPEN_EVENT` in a page, with `target` as
-/// the event's detail.
-fn notification_open_script(target: &serde_json::Value) -> String {
+/// Whether `page` comes from `origin`, as `Origin::ascii_serialization` wrote
+/// it. Pages outside HTTP(S) have no origin of their own and match nothing.
+fn is_page_of(origin: &str, page: &Url) -> bool {
+    Url::parse(origin).is_ok_and(|url| url.origin() == page.origin())
+}
+
+/// Script that raises the DOM event `event` in a page, with `detail` as the
+/// event's detail.
+fn page_event_script(event: &str, detail: &serde_json::Value) -> String {
     // JSON is valid JavaScript, so neither value needs escaping.
-    let event = serde_json::Value::from(NOTIFICATION_OPEN_EVENT);
-    format!("window.dispatchEvent(new CustomEvent({event}, {{ detail: {target} }}));")
+    let event = serde_json::Value::from(event);
+    format!("window.dispatchEvent(new CustomEvent({event}, {{ detail: {detail} }}));")
 }
 
 /// A click on a notification brings the main window forward and tells its
@@ -518,8 +604,76 @@ fn on_notification_action(app: &AppHandle, performed: &ActionPerformed) {
     bring_forward(&window);
     let page = window.url().ok();
     if let Some(target) = page.as_ref().and_then(|page| clicked_target(performed, page)) {
-        let _ = window.eval(notification_open_script(target));
+        let _ = window.eval(page_event_script(NOTIFICATION_OPEN_EVENT, target));
     }
+}
+
+/// Follows the downloads of a window. The webview saves them into the
+/// Downloads folder without telling the user, so the shell tells the page
+/// that started one when it has ended.
+fn on_download(webview: Webview, event: DownloadEvent<'_>) -> bool {
+    let state = webview.state::<ShellState>();
+    match event {
+        DownloadEvent::Requested { url, destination } => {
+            if let Ok(page) = webview.url() {
+                state.downloads.lock().unwrap().start(
+                    webview.label(),
+                    page.origin().ascii_serialization(),
+                    &url,
+                    destination.clone(),
+                );
+            }
+        }
+        DownloadEvent::Finished { url, path, success } => {
+            let finished = state
+                .downloads
+                .lock()
+                .unwrap()
+                .finish(webview.label(), &url, path, success);
+            if let Some(download) = finished {
+                tell_page_of_download(&webview, &download, success);
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
+/// Raises `DOWNLOAD_FINISHED_EVENT` in the page that started `download`,
+/// unless the window shows another server's page by now. The page gets the
+/// file's name and an id for `reveal_download`, never the path: that would
+/// tell a server the name of the user's home folder.
+fn tell_page_of_download(webview: &Webview, download: &Download, success: bool) {
+    if !webview.url().is_ok_and(|page| is_page_of(&download.origin, &page)) {
+        return;
+    }
+    let file_name = download
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let detail = serde_json::json!({ "id": download.id, "fileName": file_name, "success": success });
+    let _ = webview.eval(page_event_script(DOWNLOAD_FINISHED_EVENT, &detail));
+}
+
+/// Shows a saved download in the file manager. The page names it by the id
+/// the shell gave it, so it can show nothing but its own downloads.
+#[tauri::command]
+fn reveal_download(app: AppHandle, window: WebviewWindow, id: u32) -> Result<(), String> {
+    let page = window.url().map_err(|error| error.to_string())?;
+    let path = {
+        let state = app.state::<ShellState>();
+        let downloads = state.downloads.lock().unwrap();
+        downloads
+            .saved(id, &page)
+            .map(|download| download.path.clone())
+            .ok_or("This download is no longer known.")?
+    };
+    if !path.exists() {
+        return Err("The file is no longer where it was saved.".to_string());
+    }
+    tauri_plugin_opener::reveal_item_in_dir(&path)
+        .map_err(|error| format!("Failed to show the file: {error}"))
 }
 
 #[tauri::command]
@@ -594,6 +748,7 @@ fn main() {
             open_detached_window,
             set_window_title,
             show_notification,
+            reveal_download,
             connection_settings,
             connect
         ])
@@ -628,6 +783,19 @@ fn main() {
                 allow_mail_page_commands(app.handle(), &base)?;
                 *app.state::<ShellState>().base_url.lock().unwrap() = Some(base);
             }
+
+            // Built here, not by Tauri from the configuration: only a window
+            // built in code can be given a download handler.
+            let main = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == MAIN_WINDOW)
+                .ok_or("tauri.conf.json defines no main window")?;
+            tauri::WebviewWindowBuilder::from_config(app.handle(), main)?
+                .on_download(on_download)
+                .build()?;
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -791,17 +959,102 @@ mod tests {
     }
 
     #[test]
-    fn notification_open_script_passes_the_target_as_data() {
+    fn page_event_script_passes_the_detail_as_data() {
         let target = serde_json::json!({
             "url": "/?q=</script>`${alert(1)}`\u{2028}",
             "messageId": "<quote\"apostrophe'backslash\\@example.com>",
             "accountId": null,
         });
-        let script = notification_open_script(&target);
+        let script = page_event_script(NOTIFICATION_OPEN_EVENT, &target);
         let detail = script
             .strip_prefix("window.dispatchEvent(new CustomEvent(\"noctua:notification-open\", { detail: ")
             .and_then(|rest| rest.strip_suffix(" }));"))
             .unwrap_or_else(|| panic!("unexpected script: {script}"));
         assert_eq!(serde_json::from_str::<serde_json::Value>(detail).unwrap(), target);
+    }
+
+    fn address(url: &str) -> Url {
+        Url::parse(url).unwrap()
+    }
+
+    #[test]
+    fn a_finished_download_is_the_oldest_one_of_its_window_and_address() {
+        let origin = "https://mail.example.com".to_string();
+        let report = address("https://mail.example.com/api/attachments/1");
+        let photo = address("https://mail.example.com/api/attachments/2");
+        let mut downloads = Downloads::default();
+        downloads.start("main", origin.clone(), &report, "/downloads/report.pdf".into());
+        downloads.start("noctua-popup-1", origin.clone(), &report, "/downloads/report (1).pdf".into());
+        downloads.start("main", origin.clone(), &photo, "/downloads/photo.jpg".into());
+        downloads.start("main", origin.clone(), &report, "/downloads/report (2).pdf".into());
+
+        let finished = |downloads: &mut Downloads, window: &str, url: &Url| {
+            downloads
+                .finish(window, url, None, true)
+                .map(|download| download.path)
+        };
+        assert_eq!(
+            finished(&mut downloads, "noctua-popup-1", &report),
+            Some("/downloads/report (1).pdf".into())
+        );
+        assert_eq!(finished(&mut downloads, "main", &report), Some("/downloads/report.pdf".into()));
+        assert_eq!(finished(&mut downloads, "main", &report), Some("/downloads/report (2).pdf".into()));
+        assert_eq!(finished(&mut downloads, "main", &report), None);
+        assert_eq!(finished(&mut downloads, "noctua-popup-1", &photo), None);
+    }
+
+    #[test]
+    fn the_path_the_webview_reports_replaces_the_planned_one() {
+        let url = address("https://mail.example.com/api/attachments/1");
+        let mut downloads = Downloads::default();
+        downloads.start("main", "https://mail.example.com".into(), &url, "/downloads/report.pdf".into());
+
+        let finished = downloads
+            .finish("main", &url, Some("/elsewhere/report.pdf".into()), true)
+            .unwrap();
+        assert_eq!(finished.path, PathBuf::from("/elsewhere/report.pdf"));
+        assert_eq!(
+            downloads.saved(finished.id, &url).map(|download| &download.path),
+            Some(&finished.path)
+        );
+    }
+
+    #[test]
+    fn only_the_newest_saved_downloads_can_be_shown() {
+        let origin = "https://mail.example.com".to_string();
+        let mut downloads = Downloads::default();
+        let download = |downloads: &mut Downloads, success: bool| {
+            let url = address("https://mail.example.com/api/attachments/1");
+            downloads.start("main", origin.clone(), &url, "/downloads/report.pdf".into());
+            downloads.finish("main", &url, None, success).unwrap().id
+        };
+
+        let page = address("https://mail.example.com/");
+
+        let failed = download(&mut downloads, false);
+        assert_eq!(downloads.saved(failed, &page), None);
+
+        let first = download(&mut downloads, true);
+        for _ in 1..REVEALABLE_DOWNLOADS {
+            download(&mut downloads, true);
+        }
+        assert!(downloads.saved(first, &page).is_some());
+        let newest = download(&mut downloads, true);
+        assert_eq!(downloads.saved(first, &page), None);
+        assert!(downloads.saved(newest, &page).is_some());
+        assert!(downloads.running.is_empty());
+    }
+
+    #[test]
+    fn a_saved_download_can_only_be_shown_by_the_server_that_started_it() {
+        let url = address("https://mail.example.com/api/attachments/1");
+        let mut downloads = Downloads::default();
+        downloads.start("main", "https://mail.example.com".into(), &url, "/downloads/report.pdf".into());
+        let id = downloads.finish("main", &url, None, true).unwrap().id;
+
+        assert!(downloads.saved(id, &address("https://mail.example.com/message/window")).is_some());
+        assert_eq!(downloads.saved(id, &address("https://other.example.com/")), None);
+        assert_eq!(downloads.saved(id, &address("http://mail.example.com/")), None);
+        assert_eq!(downloads.saved(id + 1, &address("https://mail.example.com/")), None);
     }
 }

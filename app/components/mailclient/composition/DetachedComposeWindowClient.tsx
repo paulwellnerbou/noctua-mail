@@ -26,6 +26,8 @@ import {
   type DetachedComposeHandoff,
   type DetachedComposeOutcome
 } from "@/lib/ui/detachedComposeHandoff";
+import type { NoticeInput } from "../types";
+import { useDesktopDownloadNotices } from "../useDesktopDownloadNotices";
 import { createRandomId, readOrCreateStoredClientId } from "../utils/clientHelpers";
 import ComposeOrchestrator, {
   type ComposeMirror,
@@ -110,23 +112,16 @@ export default function DetachedComposeWindowClient({
     return text.trim() || `Request failed (${response.status}).`;
   }, []);
 
-  const pushNotice = useCallback((input: {
-    type: "info" | "success" | "warning" | "error";
-    icon?: "mail";
-    title: string;
-    description?: string;
-    messageId?: string;
-    ids?: string[];
-    durationMs?: number;
-  }) => {
-    const now = Date.now();
+  const pushNotice = useCallback((input: NoticeInput) => {
+    const { durationMs, ...rest } = input;
     const notice: InAppNotice = {
-      ...input,
+      ...rest,
       id: createRandomId(),
-      expiresAt: input.durationMs ? now + input.durationMs : null
+      expiresAt: durationMs ? Date.now() + durationMs : null
     };
     setNotices((current) => [...current, notice].slice(-5));
   }, []);
+  useDesktopDownloadNotices(pushNotice);
 
   const reportError = useCallback((message: string) => {
     pushNotice({

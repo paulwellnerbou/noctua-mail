@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 import type { NoticeInput } from "./types";
 import type { InAppNotice } from "./InAppNoticeStack";
-import { NOTICE_TIMEOUTS, NOTICE_TIMEOUTS_NO_UNDO } from "./constants";
+import { NOTICE_TIMEOUTS, NOTICE_TIMEOUTS_NO_ACTION } from "./constants";
 import { makeClientId } from "./utils/clientHelpers";
 
 export function resolveInAppNoticeTimeoutMs(input: NoticeInput) {
@@ -14,14 +14,13 @@ export function resolveInAppNoticeTimeoutMs(input: NoticeInput) {
       : typeof durationMs === "number"
         ? durationMs
         : NOTICE_TIMEOUTS[notice.type];
-  const hasUndoAction =
-    notice.actionLabel?.trim().toLowerCase() === "undo" &&
-    typeof notice.onAction === "function";
+  // A notice with a button stays long enough to press it.
+  const hasAction = Boolean(notice.actionLabel?.trim()) && typeof notice.onAction === "function";
   return baseTimeoutMs == null
     ? null
-    : hasUndoAction
+    : hasAction
       ? baseTimeoutMs
-      : Math.min(baseTimeoutMs, NOTICE_TIMEOUTS_NO_UNDO[notice.type]);
+      : Math.min(baseTimeoutMs, NOTICE_TIMEOUTS_NO_ACTION[notice.type]);
 }
 
 export function useInAppNotices() {

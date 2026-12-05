@@ -18,6 +18,9 @@ import { useWindowTitle } from "@/lib/ui/windowTitle";
 import { notifyDetachedMessageDeleted } from "@/lib/ui/detachedMessageEvents";
 import { getImapFlagBadges, hasHtmlContent } from "@/lib/ui/messageView";
 import { openDetachedWindow } from "@/lib/ui/openDetachedWindow";
+import InAppNoticeStack from "@/app/components/mailclient/InAppNoticeStack";
+import { useDesktopDownloadNotices } from "@/app/components/mailclient/useDesktopDownloadNotices";
+import { useInAppNotices } from "@/app/components/mailclient/useInAppNotices";
 import MessageMenu from "@/app/components/mailclient/message/MessageMenu";
 import MessageQuickActions from "@/app/components/mailclient/message/MessageQuickActions";
 import MessageSourcePanel from "@/app/components/mailclient/message/MessageSourcePanel";
@@ -65,8 +68,10 @@ export default function MessageWindowPage() {
   const messageRefs = useRef<Map<string, HTMLElement>>(new Map());
   const sourceFetchRef = useRef<Map<string, Promise<string | null>>>(new Map());
   const missingParams = !accountId || !messageId;
+  const { inAppNotices, pushNotice, dismissNotice } = useInAppNotices();
 
   useWindowTitle(formatMessagePageTitle(message?.subject));
+  useDesktopDownloadNotices(pushNotice);
 
   useEffect(() => {
     let active = true;
@@ -474,6 +479,11 @@ export default function MessageWindowPage() {
           </MessageViewPane>
         </>
       )}
+      <InAppNoticeStack
+        className="inapp-notice-stack-pane"
+        state={{ inAppNotices }}
+        actions={{ onOpenNotice: noop, onDismissNotice: dismissNotice }}
+      />
     </div>
   );
 }

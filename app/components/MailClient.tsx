@@ -170,6 +170,7 @@ import {
   type VirtualFolderDefinition
 } from "./mailclient/useSearchState";
 import { useReminderNotifications } from "./mailclient/useReminderNotifications";
+import { useDesktopDownloadNotices } from "./mailclient/useDesktopDownloadNotices";
 import { useMessageData } from "./mailclient/useMessageData";
 import { useThreadContent } from "./mailclient/useThreadContent";
 import { useSyncController } from "./mailclient/useSyncController";
@@ -528,6 +529,7 @@ export default function MailClient({
     buildVersionLabel,
     apiFetch
   });
+  useDesktopDownloadNotices(pushNotice);
 
   const refreshFolders = useCallback(async (accountIdOverride?: string): Promise<Folder[] | null> => {
     const targetAccountId = accountIdOverride?.trim() || activeAccountId;

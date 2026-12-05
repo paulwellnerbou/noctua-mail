@@ -11,7 +11,7 @@ On first launch the packaged app shows a start page (`src-tauri/start-page/`) th
 
 The choice is saved as `connection.json` in the app's config directory and can be changed later via **Connection…** in the application menu (the **File** menu on Windows and Linux). On later launches the start page opens the saved connection by itself; if that fails, it says why and asks again.
 
-The mail pages' commands (`open_detached_window`, `set_window_title`, `show_notification`) are granted to the origin the app is connected to and to nothing else; only the start page may read or change the connection.
+The mail pages' commands (`open_detached_window`, `set_window_title`, `show_notification`, `reveal_download`) are granted to the origin the app is connected to and to nothing else; only the start page may read or change the connection.
 
 ## Notifications
 
@@ -22,6 +22,14 @@ A click on a notification brings the main window forward and raises the DOM even
 On macOS, learning about the click has an idle cost: for every notification still in Notification Center, the notification library keeps a thread and checks twice per second whether it is still there. One pending notification costs next to nothing; five measured about 1% CPU. It ends when the notification is clicked or cleared.
 
 In dev mode on macOS the notifications are posted in the name of Terminal, since the dev binary is not an app bundle.
+
+## Downloads
+
+The webview saves a download straight into the Downloads folder and shows nothing. The shell therefore watches the downloads of every window and, when one ends, raises the DOM event `noctua:download-finished` in the page that started it, with the file's name, whether it was saved, and an id. The mail app shows a notice for it (`useDesktopDownloadNotices`), once per window, with a button that shows the file in the file manager.
+
+The page never learns the path, which would tell a server the name of the user's home folder. To show the file it passes the id to `reveal_download`, and the shell shows only files it saved itself in this run (the last 50), and only to a page of the server that started the download.
+
+The main window is built in `setup`, not from `tauri.conf.json` (`"create": false` there): only a window built in code can be given a download handler.
 
 ## Prerequisites (one-time)
 

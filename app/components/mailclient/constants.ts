@@ -10,7 +10,7 @@ export const NOTICE_TIMEOUTS: Record<InAppNoticeType, number> = {
   error: 10000
 };
 
-export const NOTICE_TIMEOUTS_NO_UNDO: Record<InAppNoticeType, number> = {
+export const NOTICE_TIMEOUTS_NO_ACTION: Record<InAppNoticeType, number> = {
   info: 4500,
   success: 3500,
   warning: 5000,

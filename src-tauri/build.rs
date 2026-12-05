@@ -7,6 +7,7 @@ fn main() {
             "open_detached_window",
             "set_window_title",
             "show_notification",
+            "reveal_download",
             "connection_settings",
             "connect",
         ]),
