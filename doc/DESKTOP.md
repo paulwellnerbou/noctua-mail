@@ -11,7 +11,7 @@ On first launch the packaged app shows a start page (`src-tauri/start-page/`) th
 
 The choice is saved as `connection.json` in the app's config directory and can be changed later via **Connection…** in the application menu (the **File** menu on Windows and Linux). On later launches the start page opens the saved connection by itself; if that fails, it says why and asks again.
 
-The mail pages' commands (`open_detached_window`, `set_window_title`, `show_notification`) are granted to the origin the app is connected to and to nothing else; only the start page may read or change the connection.
+The mail pages' commands (`open_detached_window`, `set_window_title`, `show_notification`, `reveal_download`) are granted to the origin the app is connected to and to nothing else; only the start page may read or change the connection.
 
 ## Notifications
 
@@ -22,6 +22,38 @@ A click on a notification brings the main window forward and raises the DOM even
 On macOS, learning about the click has an idle cost: for every notification still in Notification Center, the notification library keeps a thread and checks twice per second whether it is still there. One pending notification costs next to nothing; five measured about 1% CPU. It ends when the notification is clicked or cleared.
 
 In dev mode on macOS the notifications are posted in the name of Terminal, since the dev binary is not an app bundle.
+
+## Downloads
+
+The webview saves a download straight into the Downloads folder and shows nothing. The shell therefore watches the downloads of every window and, when one ends, raises the DOM event `noctua:download-finished` in the page that started it, with the file's name, whether it was saved, and an id. The mail app shows a notice for it (`useDesktopDownloadNotices`), once per window, with a button that shows the file in the file manager.
+
+The webview reports the end of a download by its address alone. When a window runs several downloads of one address, for example after a double click, the shell cannot tell which of them an end belongs to, so it reports them together once all have ended. If some were saved and some failed, the saved ones are those with the most bytes on disk: a failed download leaves part of the file at most.
+
+On macOS the webview writes a download straight into the file it is saved as and leaves the part it got there when the download fails. The shell removes that part, so that no broken file passes for the real one.
+
+The webview also saves whatever a server answers, so an error message would be saved under the file's name and reported as a finished download. In the shell the mail app therefore fetches the file of a clicked download link itself (`fetchDownloadsForDesktopShell`, part of every page) and hands the webview what arrived; when the server refuses or the transfer breaks off, it raises `noctua:download-finished` for a failed download itself and nothing is saved. In a browser it does nothing: a browser tells a failed download from a saved one.
+
+A failed download is reported through the window's error list where it has one (`reportError` in the main window), because a click on an error notice opens that list.
+
+The page never learns the path, which would tell a server the name of the user's home folder. To show the file it passes the id to `reveal_download`, and the shell shows only files it saved itself in this run (the last 50), and only to a page of the server that started the download.
+
+## Links
+
+The mail app opens a link in a new window (`target="_blank"` or `window.open`), which a browser shows as a new tab. The shell has no such windows and takes the link where it belongs instead (`follow_link`):
+
+- A `mailto:` link goes to the mail app in the main window, which writes the mail itself: in the desktop app it is the mail program. The shell raises the DOM event `noctua:mail-link` there, and the mail app opens its composer for it (`onDesktopMailLink`), the same way it does for `/?mailto=…` in a browser. It takes the link by cancelling the event; the page of a server that is older than the shell does not, and the link then goes to the system's mail program.
+- An `http(s)` or `tel:` link goes to the system's default app.
+- A link of any other kind does nothing, since mail decides where its links point and such a link could start a program.
+
+A link reaches the shell in one of three ways:
+
+- A link in an HTML mail, which is shown in a frame, and `window.open` ask the webview for a new window (`on_new_window`).
+- A page or frame can send itself to a `mailto:` or `tel:` address, as unsubscribing by mail does. A browser starts a program for it; the webview would only fail to load the address, so the shell follows the link and stops the navigation (`on_navigation`).
+- A click on a web link in the page itself is taken by a script that the shell plugin puts into every page; it asks the shell to open the link, and the mail pages are granted `shell:allow-open` for that. That script would give a mail link to the system's mail program, so the mail app takes the clicks on its mail links first and passes them to the shell (`sendMailLinksToDesktopShell`, part of every page). In a browser it does nothing: there the browser decides which mail program opens.
+
+The plugin's script opens any clicked link that asks for a new window, also one in editable text. The compose editor therefore drops `target` from the links of HTML it loads (`EditableLinksPlugin`), so that a click into a link's text only places the cursor.
+
+The main window is built in `setup`, not from `tauri.conf.json` (`"create": false` there): only a window built in code can be given the download and link handlers (`watch_pages`).
 
 ## Prerequisites (one-time)
 

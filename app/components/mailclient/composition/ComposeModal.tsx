@@ -56,7 +56,7 @@ export default function ComposeModal({ open }: ComposeModalProps) {
     minimizeCompose,
     openComposeInNewWindow,
     closeDetachedCompose,
-    detachingCompose,
+    handingOver,
     jumpToMessage,
     getComposeToken,
     formatRelativeTime,
@@ -86,7 +86,7 @@ export default function ComposeModal({ open }: ComposeModalProps) {
     <div
       className="modal-backdrop"
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
+        if (event.target === event.currentTarget && !handingOver) {
           if (detachedWindow) {
             setComposeView("inline");
             return;
@@ -97,9 +97,10 @@ export default function ComposeModal({ open }: ComposeModalProps) {
       }}
     >
       <div
-        className={`${styles.composeModal} ${discardingDraft ? styles.disabled : ""} ${
+        className={`${styles.composeModal} ${discardingDraft || handingOver ? styles.disabled : ""} ${
           composeDragActive ? styles.composeDropActive : ""
         }`}
+        inert={handingOver}
         ref={composeModalRef}
         style={{
           width: composeSize.width,
@@ -126,7 +127,7 @@ export default function ComposeModal({ open }: ComposeModalProps) {
               size="2"
               tooltip="Dock in thread view"
               onClick={popInCompose}
-              disabled={detachingCompose || sendingMail || discardingDraft}
+              disabled={handingOver || sendingMail || discardingDraft}
             >
               <Dock size={16} />
             </TooltipIconButton>
@@ -138,7 +139,7 @@ export default function ComposeModal({ open }: ComposeModalProps) {
                   tooltip="Open in new window"
                   aria-label="Open composer in new window"
                   onClick={openComposeInNewWindow}
-                  disabled={detachingCompose || sendingMail || discardingDraft}
+                  disabled={handingOver || sendingMail || discardingDraft}
                 >
                   <ExternalLink size={16} />
                 </TooltipIconButton>
@@ -147,7 +148,7 @@ export default function ComposeModal({ open }: ComposeModalProps) {
                   size="2"
                   tooltip="Minimize composer"
                   onClick={minimizeCompose}
-                  disabled={detachingCompose}
+                  disabled={handingOver}
                 >
                   <MinusIcon width={16} height={16} />
                 </TooltipIconButton>
@@ -157,7 +158,7 @@ export default function ComposeModal({ open }: ComposeModalProps) {
               variant="ghost"
               size="2"
               tooltip="Close composer"
-              disabled={detachingCompose}
+              disabled={handingOver}
               onClick={() => {
                 if (detachedWindow) {
                   setComposeView("inline");
@@ -205,7 +206,7 @@ export default function ComposeModal({ open }: ComposeModalProps) {
           draftSavedAt={draftSavedAt}
           sendingMail={sendingMail}
           discardingDraft={discardingDraft}
-          busy={detachingCompose}
+          busy={handingOver}
           attachmentLoadState={attachmentLoadState}
           handleDiscardDraft={handleDiscardDraft}
           handleSaveDraft={handleSaveDraft}

@@ -55,7 +55,7 @@ import {
 } from "./useComposeHandlers";
 import { useComposeState } from "./useComposeState";
 import { useComposeTranslation } from "./useComposeTranslation";
-import { useComposeViewEffects } from "./useComposeViewEffects";
+import { focusFirstComposeField, useComposeViewEffects } from "./useComposeViewEffects";
 import { useDraftManager } from "./useDraftManager";
 import type { ComposeMode } from "./composeTypes";
 
@@ -258,6 +258,8 @@ export type ComposeMirror = {
   draftSaving: boolean;
   sendingMail: boolean;
   discardingDraft: boolean;
+  /** The composer takes no input: the keys typed meanwhile are not for the mail list either. */
+  handingOver: boolean;
 };
 
 function ComposeOrchestratorImpl(
@@ -317,6 +319,18 @@ function ComposeOrchestratorImpl(
   const detachingComposeRef = useRef(false);
   const closingDetachedComposeRef = useRef(false);
   const discardingDraftRequestRef = useRef(false);
+  // The save of the open mail for a mail that takes its place, while it runs.
+  const openMailSaveRef = useRef<Promise<boolean> | null>(null);
+  // Mails on their way to take the place of the open one, from the save of
+  // that one until they are loaded. Meanwhile it takes no input and is not
+  // sent, discarded or moved to its own window.
+  const replacementsRef = useRef(0);
+  const [replacingOpenMail, setReplacingOpenMail] = useState(false);
+  // The send has not closed its mail yet. What it does after that takes
+  // seconds and concerns no mail that is open then.
+  const sendHoldsOpenMailRef = useRef(false);
+  // `inert` takes the focus out of the composer for a hand-over.
+  const focusBeforeHandOverRef = useRef<HTMLElement | null>(null);
   const composeInitRef = useRef<{ token: number; key: string | null }>({ token: 0, key: null });
   const {
     composeOpen,
@@ -687,8 +701,30 @@ function ComposeOrchestratorImpl(
     setDraftSaving
   ]);
 
+  const rememberComposerFocus = useCallback(() => {
+    const focused = document.activeElement;
+    const inComposer =
+      composeModalRef.current?.contains(focused) || composeCardRef.current?.contains(focused);
+    focusBeforeHandOverRef.current = focused instanceof HTMLElement && inComposer ? focused : null;
+  }, [composeCardRef, composeModalRef]);
+
+  const handingOver = detachingCompose || replacingOpenMail;
+  // The focus returns to where it was, or to the first field of the mail that
+  // took the place of the one it was in: each mail gets fields of its own.
+  useEffect(() => {
+    if (handingOver) return;
+    const focused = focusBeforeHandOverRef.current;
+    focusBeforeHandOverRef.current = null;
+    if (!focused || !composeOpen || document.activeElement !== document.body) return;
+    if (focused.isConnected) {
+      focused.focus();
+      return;
+    }
+    focusFirstComposeField(composeView === "modal" ? composeModalRef.current : composeCardRef.current);
+  }, [composeCardRef, composeModalRef, composeOpen, composeView, handingOver]);
+
   const handleDiscardDraftWithCancel = useCallback(async () => {
-    if (discardingDraftRequestRef.current || sendingMailRef.current) return;
+    if (discardingDraftRequestRef.current || sendingMailRef.current || replacementsRef.current > 0) return;
     discardingDraftRequestRef.current = true;
     // Cancel a pending debounced auto-save before discarding, mirroring the
     // send path. Without this, a timer scheduled just before the user clicks
@@ -726,13 +762,15 @@ function ComposeOrchestratorImpl(
       !activeAccountId ||
       detachingComposeRef.current ||
       sendingMailRef.current ||
-      discardingDraftRequestRef.current
+      discardingDraftRequestRef.current ||
+      replacementsRef.current > 0
     ) return;
     if (attachmentLoadState) {
       reportError(ATTACHMENT_LOAD_BLOCK_MESSAGE[attachmentLoadState]);
       return;
     }
     detachingComposeRef.current = true;
+    rememberComposerFocus();
     setDetachingCompose(true);
     const handoffId = createRandomId();
     const createdAtMs = Date.now();
@@ -807,6 +845,7 @@ function ComposeOrchestratorImpl(
     composeSubject,
     detachedWindow,
     pushNotice,
+    rememberComposerFocus,
     reportError,
     saveDraftForHandoff,
     sendingMailRef,
@@ -879,7 +918,7 @@ function ComposeOrchestratorImpl(
     // window bail out instead of each starting their own SMTP send — the
     // button's `disabled` alone is too late, it only applies once React has
     // re-rendered.
-    if (sendingMailRef.current) return;
+    if (sendingMailRef.current || replacementsRef.current > 0) return;
     if (attachmentLoadState) {
       reportError(ATTACHMENT_LOAD_BLOCK_MESSAGE[attachmentLoadState]);
       return;
@@ -896,6 +935,7 @@ function ComposeOrchestratorImpl(
       return;
     }
     sendingMailRef.current = true;
+    sendHoldsOpenMailRef.current = true;
     setSendingMail(true);
     try {
       // Stop new debounced saves from being scheduled, then let any save that
@@ -970,6 +1010,7 @@ function ComposeOrchestratorImpl(
           }
         }
         resetAfterSend();
+        sendHoldsOpenMailRef.current = false;
         if (
           (composeMode === "reply" || composeMode === "replyAll") &&
           composeReplyMessage
@@ -1048,6 +1089,7 @@ function ComposeOrchestratorImpl(
       );
     } finally {
       sendingMailRef.current = false;
+      sendHoldsOpenMailRef.current = false;
       setSendingMail(false);
     }
   };
@@ -1166,6 +1208,58 @@ function ComposeOrchestratorImpl(
     }
   };
 
+  // What is still at work on the open mail and ends by closing the mail that
+  // is open then, which must not be another one by that time.
+  const openMailBusyBeing = () =>
+    sendHoldsOpenMailRef.current
+      ? "sent"
+      : discardingDraftRequestRef.current
+        ? "discarded"
+        : detachingComposeRef.current
+          ? "moved to its own window"
+          : null;
+
+  const holdOpenMail = () => {
+    if (replacementsRef.current === 0) rememberComposerFocus();
+    replacementsRef.current += 1;
+    setReplacingOpenMail(true);
+    return () => {
+      replacementsRef.current -= 1;
+      if (replacementsRef.current === 0) setReplacingOpenMail(false);
+    };
+  };
+
+  const saveOpenMailOnce = async () => {
+    if (!composeOpen || !composeDirtyRef.current) return true;
+    if (attachmentLoadState) {
+      reportError(ATTACHMENT_LOAD_BLOCK_MESSAGE[attachmentLoadState]);
+      return false;
+    }
+    const kept = await saveDraftForHandoff().catch(() => null);
+    if (!kept?.saved || (kept.hasContent && !kept.draftId)) {
+      reportError("The mail you are writing could not be saved, so it stays open.");
+      return false;
+    }
+    if (kept.draftId) {
+      pushNotice({
+        type: "info",
+        title: "Saved to Drafts",
+        description: composeSubject.trim() ? composeSubject.trim().slice(0, 180) : undefined
+      });
+    }
+    return true;
+  };
+
+  // A mail that is opened takes the place of the one being written. Saves what
+  // the user changed in that one first; false when it has to stay open. Mails
+  // opened while that save runs wait for the same save.
+  const saveOpenMail = () => {
+    openMailSaveRef.current ??= saveOpenMailOnce().finally(() => {
+      openMailSaveRef.current = null;
+    });
+    return openMailSaveRef.current;
+  };
+
   // Most UI entry points intentionally open compose fire-and-forget. Keep that
   // public action rejection-safe while allowing the detached-window bootstrap
   // below to observe initialization failures and replace its loading surface
@@ -1176,7 +1270,27 @@ function ComposeOrchestratorImpl(
     asNew = false,
     prefill?: ComposeOpenPrefill
   ) => {
+    let releaseOpenMail: (() => void) | null = null;
     try {
+      // Saving the open draft can give it another id, and `message` is the
+      // copy from before that save.
+      if (mode === "edit" && !asNew && composeOpen && message?.id === composeDraftIdRef.current) {
+        if (composeView === "minimized") setComposeView("modal");
+        return;
+      }
+      if (composeOpen) {
+        const busyBeing = openMailBusyBeing();
+        if (busyBeing) {
+          pushNotice({
+            type: "info",
+            title: `The mail you are writing is still being ${busyBeing}`,
+            description: "Try again in a moment."
+          });
+          return;
+        }
+        releaseOpenMail = holdOpenMail();
+      }
+      if (!(await saveOpenMail())) return;
       await initializeCompose(mode, message, asNew, prefill);
     } catch (error) {
       console.error("[noctua] failed to open composer:", error);
@@ -1185,6 +1299,8 @@ function ComposeOrchestratorImpl(
           ? `Failed to open composer: ${error.message}`
           : "Failed to open composer."
       );
+    } finally {
+      releaseOpenMail?.();
     }
   };
 
@@ -1250,7 +1366,8 @@ function ComposeOrchestratorImpl(
       hasUnsavedChanges,
       draftSaving,
       sendingMail,
-      discardingDraft
+      discardingDraft,
+      handingOver
     });
   }, [
     composeOpen,
@@ -1263,6 +1380,7 @@ function ComposeOrchestratorImpl(
     draftSaving,
     sendingMail,
     discardingDraft,
+    handingOver,
     onComposeMirrorChange
   ]);
 
@@ -1416,7 +1534,7 @@ function ComposeOrchestratorImpl(
     draftSavedAt,
     sendingMail,
     discardingDraft,
-    detachingCompose,
+    handingOver,
     detachedWindow,
     composeModalRef,
     composeResizeRef,

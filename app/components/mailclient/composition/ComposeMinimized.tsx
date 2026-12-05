@@ -7,7 +7,7 @@ type ComposeMinimizedProps = {
 };
 
 export default function ComposeMinimized({ open }: ComposeMinimizedProps) {
-  const { composeSubject, setComposeView, setComposeOpen } = useComposeContext();
+  const { composeSubject, handingOver, setComposeView, setComposeOpen } = useComposeContext();
 
   if (!open) return null;
 
@@ -43,6 +43,7 @@ export default function ComposeMinimized({ open }: ComposeMinimizedProps) {
           className="icon-button small"
           title="Close composer"
           aria-label="Close composer"
+          disabled={handingOver}
           onClick={(event) => {
             event.stopPropagation();
             setComposeOpen(false);

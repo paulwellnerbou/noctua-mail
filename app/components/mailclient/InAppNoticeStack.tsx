@@ -35,7 +35,8 @@ type InAppNoticeStackProps = {
     inAppNotices: InAppNotice[];
   };
   actions: {
-    onOpenNotice: (notice: InAppNotice) => void;
+    /** Left out by a window with nowhere to lead: none of its notices is a button then. */
+    onOpenNotice?: (notice: InAppNotice) => void;
     onDismissNotice: (noticeId: string) => void;
   };
 };
@@ -114,8 +115,9 @@ export default function InAppNoticeStack({ className, style, state, actions }: I
     <div className={`inapp-notice-stack${className ? ` ${className}` : ""}`} style={style}>
       {inAppNotices.map((notice) => {
         const openable =
-          Boolean(notice.messageId || (notice.ids && notice.ids.length > 0) || notice.accountId) ||
-          notice.type === "error";
+          Boolean(onOpenNotice) &&
+          (Boolean(notice.messageId || (notice.ids && notice.ids.length > 0) || notice.accountId) ||
+            notice.type === "error");
         const tooltip =
           notice.fullDetail && notice.fullDetail !== notice.description
             ? notice.fullDetail
@@ -131,14 +133,14 @@ export default function InAppNoticeStack({ className, style, state, actions }: I
             title={tooltip}
             onClick={() => {
               if (openable) {
-                onOpenNotice(notice);
+                onOpenNotice?.(notice);
               }
             }}
             onKeyDown={(event) => {
               if (!openable) return;
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                onOpenNotice(notice);
+                onOpenNotice?.(notice);
               }
             }}
           >

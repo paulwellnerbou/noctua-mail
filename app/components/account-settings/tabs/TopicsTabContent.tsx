@@ -17,6 +17,7 @@ import TopicColorPicker from "@/app/components/mailclient/TopicColorPicker";
 import ImportReplaceConfirmDialog from "./ImportReplaceConfirmDialog";
 import styles from "./TopicsTabContent.module.css";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
+import { saveFile } from "@/lib/ui/saveFile";
 
 type Props = {
   accountId?: string;
@@ -230,13 +231,10 @@ export default function TopicsTabContent({
         return;
       }
 
-      const blob = new Blob([JSON.stringify(data.data, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `noctua-topics-${accountId}-${new Date().toISOString().slice(0, 10)}.json`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      saveFile(
+        new Blob([JSON.stringify(data.data, null, 2)], { type: "application/json" }),
+        `noctua-topics-${accountId}-${new Date().toISOString().slice(0, 10)}.json`
+      );
       setNotice("Topics data exported.");
     } catch {
       setError("Failed to export topics data.");

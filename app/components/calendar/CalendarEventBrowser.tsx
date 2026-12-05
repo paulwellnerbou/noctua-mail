@@ -8,6 +8,7 @@ import { buildAccountCalendarEventPath } from "@/lib/accountApiPaths";
 import InAppNoticeStack from "@/app/components/mailclient/InAppNoticeStack";
 import { NOTICE_TIMEOUTS } from "@/app/components/mailclient/constants";
 import { dispatchCalendarRemindersUpdatedEvent } from "@/app/components/mailclient/utils/calendarReminders";
+import { useDesktopDownloadNotices } from "@/app/components/mailclient/useDesktopDownloadNotices";
 import { useInAppNotices } from "@/app/components/mailclient/useInAppNotices";
 import { dispatchCalendarEventsUpdatedEvent, fetchCalendarEventById } from "./calendarEventsClient";
 import CalendarConflictBanner from "./CalendarConflictBanner";
@@ -42,6 +43,8 @@ type Props = {
   calendarRef?: React.RefObject<CalendarRef | null>;
   onOpenMessage?: (messageId: string) => void;
   onFindRelatedByInviteUid?: (uid: string) => void;
+  /** For a browser that is the whole window; embedded, the mail client reports downloads. */
+  showDownloadNotices?: boolean;
 };
 
 export default function CalendarEventBrowser({
@@ -49,7 +52,8 @@ export default function CalendarEventBrowser({
   firstDay,
   calendarRef: externalCalendarRef,
   onOpenMessage,
-  onFindRelatedByInviteUid
+  onFindRelatedByInviteUid,
+  showDownloadNotices = false
 }: Props) {
   const internalCalendarRef = useRef<CalendarRef>(null);
   const calendarRef = externalCalendarRef ?? internalCalendarRef;
@@ -59,6 +63,7 @@ export default function CalendarEventBrowser({
   const [createDialog, setCreateDialog] = useState<CreateDialogState>({ open: false });
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
   const { inAppNotices, pushNotice, dismissNotice } = useInAppNotices();
+  useDesktopDownloadNotices(pushNotice, { enabled: showDownloadNotices });
 
   // Toolbar "＋ Event": open a blank dialog (EventDialog defaults to now → +1h).
   const handleCreateEvent = useCallback(() => {
@@ -269,10 +274,7 @@ export default function CalendarEventBrowser({
       <InAppNoticeStack
         className="inapp-notice-stack-pane"
         state={{ inAppNotices }}
-        actions={{
-          onOpenNotice: () => {},
-          onDismissNotice: dismissNotice
-        }}
+        actions={{ onDismissNotice: dismissNotice }}
       />
     </>
   );

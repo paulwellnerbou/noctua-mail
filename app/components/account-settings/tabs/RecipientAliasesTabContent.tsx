@@ -9,6 +9,7 @@ import {
 import type { RecipientAlias } from "@/lib/data";
 import type { RecipientAliasTransferImportSummary } from "@/lib/recipientAliases";
 import RecipientAliasManager from "@/app/components/mailclient/RecipientAliasManager";
+import { saveFile } from "@/lib/ui/saveFile";
 import ImportReplaceConfirmDialog from "./ImportReplaceConfirmDialog";
 
 type Props = {
@@ -80,13 +81,10 @@ export default function RecipientAliasesTabContent({
         return;
       }
 
-      const blob = new Blob([JSON.stringify(data.data, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `noctua-recipient-aliases-${accountId}-${new Date().toISOString().slice(0, 10)}.json`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      saveFile(
+        new Blob([JSON.stringify(data.data, null, 2)], { type: "application/json" }),
+        `noctua-recipient-aliases-${accountId}-${new Date().toISOString().slice(0, 10)}.json`
+      );
       setNotice("Mailing list aliases exported.");
     } catch {
       setError("Failed to export recipient aliases data.");

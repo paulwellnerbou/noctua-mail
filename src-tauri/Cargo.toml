@@ -16,6 +16,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 getrandom = "0.4"
 tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
 
 [profile.release]
 # wry catches the Objective-C exception WebKit raises when a custom-protocol

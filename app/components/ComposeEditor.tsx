@@ -140,7 +140,8 @@ type ComposeEditorProps = {
   resetKey?: number | string;
   className?: string;
   quotedMessage?: QuotedMessageConfig;
-  onChange: (html: string, text: string) => void;
+  /** `byUser` is false for the content the editor was loaded with. */
+  onChange: (html: string, text: string, byUser: boolean) => void;
   onInlineImage?: (file: File, dataUrl: string) => void;
   onFilesDrop?: (
     files: File[],
@@ -739,6 +740,23 @@ function ComposeEditable({
   );
 }
 
+// Loaded and pasted HTML often asks for a new window on its links. The desktop
+// shell opens every clicked link that does, also one whose text is being
+// edited, and an outgoing mail has no use for the attribute.
+function EditableLinksPlugin() {
+  const [editor] = useLexicalComposerContext();
+
+  useEffect(
+    () =>
+      editor.registerNodeTransform(LinkNode, (link) => {
+        if (link.getTarget() !== null) link.setTarget(null);
+      }),
+    [editor]
+  );
+
+  return null;
+}
+
 // Parses an HTML string and appends the resulting editable Lexical nodes to the
 // root. Returns the number of nodes appended so callers can fall back to an
 // empty paragraph when nothing was importable.
@@ -789,6 +807,10 @@ function SourceSyncPlugin({
   return null;
 }
 
+// Marks the update that loads a mail into the editor. Its export differs from
+// the HTML it was given, and nothing else tells it from an edit by the user.
+const LOADED_CONTENT_TAG = "noctua-loaded-content";
+
 function ComposerInitializer({
   initialHtml,
   resetKey
@@ -803,13 +825,16 @@ function ComposerInitializer({
     if (lastAppliedResetRef.current === resetKey) return;
     lastAppliedResetRef.current = resetKey;
     const seedHtml = initialHtml ?? "";
-    editor.update(() => {
-      const root = $getRoot();
-      root.clear();
-      if (!seedHtml.trim() || $appendNodesFromHtml(editor, seedHtml) === 0) {
-        root.append($createParagraphNode());
-      }
-    });
+    editor.update(
+      () => {
+        const root = $getRoot();
+        root.clear();
+        if (!seedHtml.trim() || $appendNodesFromHtml(editor, seedHtml) === 0) {
+          root.append($createParagraphNode());
+        }
+      },
+      { tag: LOADED_CONTENT_TAG }
+    );
   }, [editor, initialHtml, resetKey]);
 
   return null;
@@ -1007,7 +1032,7 @@ const ComposeEditor = forwardRef<ComposeEditorHandle, ComposeEditorProps>(functi
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const [toolbarHeight, setToolbarHeight] = useState(0);
   const changeFrameRef = useRef<number | null>(null);
-  const pendingChangeRef = useRef<{ html: string; text: string } | null>(null);
+  const pendingChangeRef = useRef<{ html: string; text: string; byUser: boolean } | null>(null);
 
   const [showSource, setShowSource] = useState(false);
   const [sourceHtml, setSourceHtml] = useState("");
@@ -1097,21 +1122,29 @@ const ComposeEditor = forwardRef<ComposeEditorHandle, ComposeEditorProps>(functi
         <HistoryPlugin />
         <ListPlugin />
         <LinkPlugin />
+        <EditableLinksPlugin />
         <AutoLinkPlugin matchers={composeAutoLinkMatchers} />
         <TablePlugin hasHorizontalScroll />
         <MarkdownShortcutPlugin transformers={TRANSFORMERS} />
         <OnChangePlugin
-          onChange={(editorState, editor) => {
+          onChange={(editorState, editor, tags) => {
             editorState.read(() => {
               const html = cleanLexicalHtml($generateHtmlFromNodes(editor, null));
               const text = $getRoot().getTextContent();
-              pendingChangeRef.current = { html, text };
+              // What is reported in one frame is the user's unless a load
+              // put it there: an update that follows a load in that frame
+              // without changing the content only moved the cursor.
+              const waiting = changeFrameRef.current !== null ? pendingChangeRef.current : null;
+              const byUser =
+                !tags.has(LOADED_CONTENT_TAG) &&
+                (!waiting || waiting.byUser || html !== waiting.html || text !== waiting.text);
+              pendingChangeRef.current = { html, text, byUser };
               if (changeFrameRef.current !== null) return;
               changeFrameRef.current = window.requestAnimationFrame(() => {
                 changeFrameRef.current = null;
                 const payload = pendingChangeRef.current;
                 if (!payload) return;
-                onChange(payload.html, payload.text);
+                onChange(payload.html, payload.text, payload.byUser);
               });
             });
           }}
