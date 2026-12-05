@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Account, CalendarEvent } from "@/lib/data";
 import { formatAccountMediumDateTime } from "@/lib/dateFormatting";
 import { buildAccountCalendarEventsPath } from "@/lib/accountApiPaths";
+import { isDesktopShell } from "@/lib/desktop";
+import { type NotificationTarget, showDesktopNotification } from "@/lib/ui/desktopNotifications";
 import { expandCalendarEventForRange } from "@/lib/calendarOccurrences";
 import { CALENDAR_EVENTS_UPDATED_EVENT } from "@/app/components/calendar/calendarEventsClient";
 import type { ExceptionEntry } from "./types";
@@ -64,6 +66,11 @@ export function useReminderNotifications({
   useEffect(() => {
     accountsRef.current = accounts;
   }, [accounts]);
+  // Ids of the reminders whose notification is going out. A reminder counts as
+  // delivered only once that call returns, and two runs can find it due at the
+  // same moment: a refresh processes the reminders it loaded and also sets the
+  // state that makes the timer effect process them.
+  const remindersBeingShownRef = useRef(new Set<string>());
 
   const reportError = useCallback(
     (message: string, meta?: { requestPath?: string; status?: number }) => {
@@ -147,21 +154,25 @@ export function useReminderNotifications({
       tag: string,
       opts?: { messageId?: string | null; accountId?: string | null; url?: string }
     ): Promise<boolean> => {
-      if (typeof window === "undefined" || !("Notification" in window)) return false;
+      if (typeof window === "undefined") return false;
+      const target: NotificationTarget = {
+        url: opts?.url ?? buildNotificationUrl(opts?.messageId, opts?.accountId),
+        messageId: opts?.messageId ?? null,
+        accountId: opts?.accountId ?? null
+      };
+      // The desktop app shows notifications itself: its webview refuses the
+      // web permission without asking the user (at least on macOS).
+      if (isDesktopShell()) return showDesktopNotification(title, body, target);
+      if (!("Notification" in window)) return false;
       const permission = await ensureNotificationPermission();
       console.info("[noctua] notification permission", permission);
       if (permission !== "granted") return false;
-      const targetUrl = opts?.url ?? buildNotificationUrl(opts?.messageId, opts?.accountId);
       const notificationOptions = {
         body,
         tag,
         icon: "/icons/icon-192.png",
         badge: "/favicon.png",
-        data: {
-          url: targetUrl,
-          messageId: opts?.messageId ?? null,
-          accountId: opts?.accountId ?? null
-        }
+        data: target
       };
       try {
         if ("serviceWorker" in navigator) {
@@ -179,7 +190,7 @@ export function useReminderNotifications({
         const notification = new Notification(title, notificationOptions);
         notification.onclick = () => {
           window.focus();
-          window.location.assign(targetUrl);
+          window.location.assign(target.url);
         };
         return true;
       } catch (error) {
@@ -189,7 +200,7 @@ export function useReminderNotifications({
           const fallback = new Notification(title, notificationOptions);
           fallback.onclick = () => {
             window.focus();
-            window.location.assign(targetUrl);
+            window.location.assign(target.url);
           };
           return true;
         } catch (fallbackError) {
@@ -233,26 +244,45 @@ export function useReminderNotifications({
       const now = Date.now();
       if (reminders.length === 0 || !clientId) return;
       pruneDeliveredReminderMap(activeAccountId, clientId, reminders);
-      const dueReminders = selectDueUndeliveredReminders(reminders, now, (reminder) =>
-        hasReminderBeenDeliveredOnClient(activeAccountId, clientId, reminder)
+      const beingShown = remindersBeingShownRef.current;
+      const dueReminders = selectDueUndeliveredReminders(
+        reminders,
+        now,
+        (reminder) =>
+          beingShown.has(reminder.id) ||
+          hasReminderBeenDeliveredOnClient(activeAccountId, clientId, reminder)
       );
+      // Claimed before the first await, so a run that overlaps skips them all.
+      for (const reminder of dueReminders) {
+        beingShown.add(reminder.id);
+      }
       let deliveredChanged = false;
       const latestAccounts = accountsRef.current;
-      for (const reminder of dueReminders) {
-        const reminderAccountId = reminder.accountId ?? activeAccountId;
-        const reminderAccount = latestAccounts.find((entry) => entry.id === reminderAccountId);
-        const reminderDateFormat = reminderAccount?.settings?.appearance?.dateFormat;
-        const eventDateLabel =
-          formatAccountMediumDateTime(reminder.nextEventStartAtMs, reminderDateFormat) ?? "";
-        const sent = await showNotification(
-          `Reminder: ${reminder.eventTitle || "Calendar event"}`,
-          buildReminderNotificationBody(reminder, eventDateLabel),
-          `calendar-reminder-${reminder.id}`,
-          { messageId: reminder.messageId ?? null, accountId: reminder.accountId ?? activeAccountId }
-        );
-        if (sent) {
-          markReminderDeliveredOnClient(activeAccountId, clientId, reminder);
-          deliveredChanged = true;
+      try {
+        for (const reminder of dueReminders) {
+          const reminderAccountId = reminder.accountId ?? activeAccountId;
+          const reminderAccount = latestAccounts.find((entry) => entry.id === reminderAccountId);
+          const reminderDateFormat = reminderAccount?.settings?.appearance?.dateFormat;
+          const eventDateLabel =
+            formatAccountMediumDateTime(reminder.nextEventStartAtMs, reminderDateFormat) ?? "";
+          const sent = await showNotification(
+            `Reminder: ${reminder.eventTitle || "Calendar event"}`,
+            buildReminderNotificationBody(reminder, eventDateLabel),
+            `calendar-reminder-${reminder.id}`,
+            {
+              messageId: reminder.messageId ?? null,
+              accountId: reminder.accountId ?? activeAccountId
+            }
+          );
+          if (sent) {
+            markReminderDeliveredOnClient(activeAccountId, clientId, reminder);
+            deliveredChanged = true;
+          }
+        }
+      } finally {
+        // One that was not shown is due again on the next run.
+        for (const reminder of dueReminders) {
+          beingShown.delete(reminder.id);
         }
       }
       if (deliveredChanged) {

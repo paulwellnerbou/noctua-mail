@@ -11,7 +11,17 @@ On first launch the packaged app shows a start page (`src-tauri/start-page/`) th
 
 The choice is saved as `connection.json` in the app's config directory and can be changed later via **Connection…** in the application menu (the **File** menu on Windows and Linux). On later launches the start page opens the saved connection by itself; if that fails, it says why and asks again.
 
-The window commands (`open_detached_window`, `set_window_title`) are granted to the origin the app is connected to and to nothing else; only the start page may read or change the connection.
+The mail pages' commands (`open_detached_window`, `set_window_title`, `show_notification`) are granted to the origin the app is connected to and to nothing else; only the start page may read or change the connection.
+
+## Notifications
+
+The mail app's notifications (new mail, calendar reminders) are shown by the shell as system notifications, through [`tauri-plugin-notification`](https://v2.tauri.app/plugin/notification/). The page calls `show_notification` (`lib/ui/desktopNotifications.ts`) instead of the web Notification API: the webview has that API, but answers its permission request with "denied" without asking the user (at least on macOS).
+
+A click on a notification brings the main window forward and raises the DOM event `noctua:notification-open` in its page, which opens the mail the same way a click on a browser notification does. The event reaches the page only while the app is still connected to the server that raised the notification.
+
+On macOS, learning about the click has an idle cost: for every notification still in Notification Center, the notification library keeps a thread and checks twice per second whether it is still there. One pending notification costs next to nothing; five measured about 1% CPU. It ends when the notification is clicked or cleared.
+
+In dev mode on macOS the notifications are posted in the name of Terminal, since the dev binary is not an app bundle.
 
 ## Prerequisites (one-time)
 
@@ -55,7 +65,7 @@ The packaged app also sets `IMAP_SECRET_KEY` (encrypts the stored passwords) and
 
 The frontend tells two things apart (`lib/desktop.ts`):
 
-- `isDesktopShell()` — the page runs inside the Tauri shell (`window.__TAURI_INTERNALS__`), whichever server it came from. Decides how windows are opened and titled.
+- `isDesktopShell()` — the page runs inside the Tauri shell (`window.__TAURI_INTERNALS__`), whichever server it came from. Decides how windows are opened and titled and how notifications are shown.
 - `isDesktopServer()` — the server runs with `NOCTUA_DESKTOP_MODE=true`. Decides whether signup asks for an invite code and whether storage paths are shown. The browser learns this from `public/runtime-config.js`, which `build-scripts/generateRuntimeConfig.ts` writes from the same variable.
 
 ## Data storage

@@ -137,6 +137,7 @@ import {
   buildAccountTopicsPath
 } from "@/lib/accountApiPaths";
 import { resolveDeviceCalendarTimeZone } from "@/lib/calendarTimezones";
+import { onDesktopNotificationOpen } from "@/lib/ui/desktopNotifications";
 import { openDetachedWindow } from "@/lib/ui/openDetachedWindow";
 import { useWindowTitle } from "@/lib/ui/windowTitle";
 import { useSyncedRef } from "@/lib/ui/latestRef";
@@ -4055,6 +4056,49 @@ export default function MailClient({
     }
   }, []);
 
+  // A clicked notification reports its target through the service worker in a
+  // browser and through the shell in the desktop app.
+  const openNotificationTarget = (target: {
+    messageId?: string | null;
+    accountId?: string | null;
+  }) => {
+    const messageId = typeof target.messageId === "string" ? target.messageId : "";
+    const targetAccountId = typeof target.accountId === "string" ? target.accountId.trim() : "";
+    if (!messageId) {
+      // Mail without a Message-ID cannot be jumped to, but its account can.
+      if (
+        targetAccountId &&
+        targetAccountId !== activeAccountId &&
+        accounts.some((account) => account.id === targetAccountId)
+      ) {
+        void switchAccount(targetAccountId);
+      }
+      return;
+    }
+    if (targetAccountId) {
+      pendingJumpAccountIdRef.current = targetAccountId;
+    }
+    if (targetAccountId && targetAccountId !== activeAccountId) {
+      const hasAccount = accounts.some((account) => account.id === targetAccountId);
+      if (hasAccount) {
+        pendingJumpMessageIdRef.current = messageId;
+        pendingJumpRefreshKeyRef.current = "";
+        void switchAccount(targetAccountId);
+        return;
+      }
+    }
+    if (jumpToMessageId(messageId, "notification-open")) {
+      pendingJumpMessageIdRef.current = null;
+      pendingJumpAccountIdRef.current = null;
+      clearNotificationDeepLink(messageId);
+      return;
+    }
+    pendingJumpMessageIdRef.current = messageId;
+    pendingJumpRefreshKeyRef.current = "";
+  };
+  const openNotificationTargetRef = useRef(openNotificationTarget);
+  useSyncedRef(openNotificationTargetRef, openNotificationTarget);
+
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
     const handleServiceWorkerMessage = (event: MessageEvent) => {
@@ -4069,39 +4113,7 @@ export default function MailClient({
         | null;
       if (!payload?.type) return;
       if (payload.type === "noctua:notification-open") {
-        const messageId = typeof payload.messageId === "string" ? payload.messageId : "";
-        const targetAccountId = typeof payload.accountId === "string" ? payload.accountId.trim() : "";
-        if (!messageId) {
-          // Mail without a Message-ID cannot be jumped to, but its account can.
-          if (
-            targetAccountId &&
-            targetAccountId !== activeAccountId &&
-            accounts.some((account) => account.id === targetAccountId)
-          ) {
-            void switchAccount(targetAccountId);
-          }
-          return;
-        }
-        if (targetAccountId) {
-          pendingJumpAccountIdRef.current = targetAccountId;
-        }
-        if (targetAccountId && targetAccountId !== activeAccountId) {
-          const hasAccount = accounts.some((account) => account.id === targetAccountId);
-          if (hasAccount) {
-            pendingJumpMessageIdRef.current = messageId;
-            pendingJumpRefreshKeyRef.current = "";
-            void switchAccount(targetAccountId);
-            return;
-          }
-        }
-        if (jumpToMessageId(messageId, "sw-notification-open")) {
-          pendingJumpMessageIdRef.current = null;
-          pendingJumpAccountIdRef.current = null;
-          clearNotificationDeepLink(messageId);
-          return;
-        }
-        pendingJumpMessageIdRef.current = messageId;
-        pendingJumpRefreshKeyRef.current = "";
+        openNotificationTargetRef.current(payload);
         return;
       }
       if (
@@ -4123,7 +4135,12 @@ export default function MailClient({
     return () => {
       navigator.serviceWorker.removeEventListener("message", handleServiceWorkerMessage);
     };
-  }, [accounts, activeAccountId, clientId, messageByMessageId, switchAccount]);
+  }, [clientId]);
+
+  useEffect(
+    () => onDesktopNotificationOpen((target) => openNotificationTargetRef.current(target)),
+    []
+  );
 
   useEffect(() => {
     if (authState !== "ok" || !sessionTtlSeconds) return;

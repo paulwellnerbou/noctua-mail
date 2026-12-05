@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/capabilities.schema.json",
   "identifier": "default",
-  "description": "What the bundled start page may do. The mail pages get their window commands from a capability the shell adds for the server it connects to.",
+  "description": "What the bundled start page may do. The mail pages get their commands from a capability the shell adds for the server it connects to. The notification permission answers a script the notification plugin puts into every page.",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "allow-connection-settings",
-    "allow-connect"
+    "allow-connect",
+    "notification:allow-is-permission-granted"
   ]
 }

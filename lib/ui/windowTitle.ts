@@ -1,9 +1,5 @@
 import { useEffect } from "react";
-import { isDesktopShell } from "@/lib/desktop";
-
-type TauriInternals = {
-  invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
-};
+import { invokeDesktopCommand, isDesktopShell } from "@/lib/desktop";
 
 let lastDesktopTitle = "";
 
@@ -13,11 +9,8 @@ let lastDesktopTitle = "";
  */
 function setDesktopWindowTitle(title: string) {
   if (!isDesktopShell() || title === lastDesktopTitle) return;
-  const tauri = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals })
-    .__TAURI_INTERNALS__;
-  if (!tauri?.invoke) return;
   lastDesktopTitle = title;
-  tauri.invoke("set_window_title", { title }).catch((err) => {
+  invokeDesktopCommand("set_window_title", { title }).catch((err) => {
     console.error("[noctua] set_window_title failed:", err);
   });
 }
