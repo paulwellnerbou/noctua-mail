@@ -1166,6 +1166,35 @@ function ComposeOrchestratorImpl(
     }
   };
 
+  // A mail that is opened takes the place of the one being written. Saves what
+  // the user changed in that one first; false when it could not be saved and
+  // therefore has to stay open.
+  const saveOpenMail = async () => {
+    if (
+      !composeOpen ||
+      !composeDirtyRef.current ||
+      sendingMailRef.current ||
+      discardingDraftRequestRef.current
+    ) return true;
+    if (attachmentLoadState) {
+      reportError(ATTACHMENT_LOAD_BLOCK_MESSAGE[attachmentLoadState]);
+      return false;
+    }
+    const kept = await saveDraftForHandoff().catch(() => null);
+    if (!kept?.saved || (kept.hasContent && !kept.draftId)) {
+      reportError("The mail you are writing could not be saved, so it stays open.");
+      return false;
+    }
+    if (kept.draftId) {
+      pushNotice({
+        type: "info",
+        title: "Saved to Drafts",
+        description: composeSubject.trim() ? composeSubject.trim().slice(0, 180) : undefined
+      });
+    }
+    return true;
+  };
+
   // Most UI entry points intentionally open compose fire-and-forget. Keep that
   // public action rejection-safe while allowing the detached-window bootstrap
   // below to observe initialization failures and replace its loading surface
@@ -1177,6 +1206,7 @@ function ComposeOrchestratorImpl(
     prefill?: ComposeOpenPrefill
   ) => {
     try {
+      if (!(await saveOpenMail())) return;
       await initializeCompose(mode, message, asNew, prefill);
     } catch (error) {
       console.error("[noctua] failed to open composer:", error);

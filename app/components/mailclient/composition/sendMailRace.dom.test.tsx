@@ -5,6 +5,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import type { Message } from "@/lib/data";
+import type { NoticeInput } from "../types";
 import ComposeOrchestrator from "./ComposeOrchestrator";
 
 type ApiCall = { url: string; method: string; body?: unknown; signal?: AbortSignal | null };
@@ -16,6 +17,8 @@ type RenderComposeOptions = {
   updateKeywordFlag?: (message: Message, keyword: string, value: boolean) => void | Promise<void>;
   ensureMessageContent?: (message: Message) => Promise<Message | null | undefined>;
   attachmentResponse?: () => Response | Promise<Response>;
+  draftSaveResponse?: () => Response | Promise<Response>;
+  pushNotice?: (notice: NoticeInput) => void;
   holdDraftSaves?: boolean;
   detachedWindow?: boolean;
   showComposeInline?: boolean;
@@ -72,6 +75,7 @@ function renderCompose(options: RenderComposeOptions = {}) {
       // Hold the save open so the pre-send flush blocks, reproducing the slow
       // IMAP APPEND the user hit.
       if (options.holdDraftSaves ?? true) await draftSaveGate.promise;
+      if (options.draftSaveResponse) return options.draftSaveResponse();
       return jsonResponse({ draftId: "draft-1", message: null });
     }
     if (url.includes("/smtp/send")) {
@@ -107,7 +111,7 @@ function renderCompose(options: RenderComposeOptions = {}) {
     reconcileSavedDraftInUi: () => {},
     refreshFolders: async () => {},
     refreshMailboxData: async () => {},
-    pushNotice: () => {},
+    pushNotice: options.pushNotice ?? (() => {}),
     evictThreadCache: () => {},
     updateFlagState: () => {},
     updateKeywordFlag: options.updateKeywordFlag ?? (() => {}),
@@ -505,6 +509,78 @@ describe("forwarding a mail with a large attachment", () => {
     });
     expect(view.queryByText(/Failed to load/)).toBeNull();
     expect(errors).toEqual([]);
+
+    cleanup();
+  }, 20000);
+});
+
+describe("starting a mail while another is being written", () => {
+  const subjectField = (view: ReturnType<typeof renderCompose>["view"]) =>
+    view.baseElement.querySelector<HTMLInputElement>("#compose-modal-subject");
+
+  async function writeMail(rendered: ReturnType<typeof renderCompose>, subject: string) {
+    await act(async () => {
+      rendered.handleRef.current?.openCompose("new");
+    });
+    await act(async () => {
+      fireEvent.change(subjectField(rendered.view)!, { target: { value: subject } });
+    });
+  }
+
+  it("saves the open mail as a draft before the new one takes its place", async () => {
+    const notices: NoticeInput[] = [];
+    const rendered = renderCompose({ holdDraftSaves: false, pushNotice: (notice) => notices.push(notice) });
+    await writeMail(rendered, "First mail");
+
+    // Before the debounced auto-save has run.
+    expect(rendered.countDraftSaves()).toBe(0);
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("new", undefined, false, {
+        to: "second@example.test",
+        subject: "Second mail"
+      });
+    });
+
+    const saves = rendered.calls.filter((call) => call.url.includes("/drafts/save"));
+    expect(saves).toHaveLength(1);
+    expect(saves[0].body).toMatchObject({ subject: "First mail" });
+    expect(subjectField(rendered.view)?.value).toBe("Second mail");
+    expect(notices).toEqual([{ type: "info", title: "Saved to Drafts", description: "First mail" }]);
+
+    cleanup();
+  }, 20000);
+
+  it("keeps the open mail when it cannot be saved", async () => {
+    const errors: string[] = [];
+    const rendered = renderCompose({
+      holdDraftSaves: false,
+      draftSaveResponse: () => new Response(JSON.stringify({ ok: false }), { status: 503 }),
+      reportError: (message) => errors.push(message)
+    });
+    await writeMail(rendered, "First mail");
+
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("new", undefined, false, { subject: "Second mail" });
+    });
+
+    expect(subjectField(rendered.view)?.value).toBe("First mail");
+    expect(errors).toContain("The mail you are writing could not be saved, so it stays open.");
+
+    cleanup();
+  }, 20000);
+
+  it("replaces a mail nothing was written in without saving it", async () => {
+    const rendered = renderCompose({ holdDraftSaves: false });
+    await act(async () => {
+      rendered.handleRef.current?.openCompose("new");
+    });
+
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("new", undefined, false, { subject: "Second mail" });
+    });
+
+    expect(rendered.countDraftSaves()).toBe(0);
+    expect(subjectField(rendered.view)?.value).toBe("Second mail");
 
     cleanup();
   }, 20000);
