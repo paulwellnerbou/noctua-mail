@@ -317,6 +317,9 @@ function ComposeOrchestratorImpl(
   const detachingComposeRef = useRef(false);
   const closingDetachedComposeRef = useRef(false);
   const discardingDraftRequestRef = useRef(false);
+  // The save of the open mail for a mail that takes its place, while it runs.
+  const openMailSaveRef = useRef<Promise<boolean> | null>(null);
+  const [savingOpenMail, setSavingOpenMail] = useState(false);
   const composeInitRef = useRef<{ token: number; key: string | null }>({ token: 0, key: null });
   const {
     composeOpen,
@@ -688,7 +691,7 @@ function ComposeOrchestratorImpl(
   ]);
 
   const handleDiscardDraftWithCancel = useCallback(async () => {
-    if (discardingDraftRequestRef.current || sendingMailRef.current) return;
+    if (discardingDraftRequestRef.current || sendingMailRef.current || openMailSaveRef.current) return;
     discardingDraftRequestRef.current = true;
     // Cancel a pending debounced auto-save before discarding, mirroring the
     // send path. Without this, a timer scheduled just before the user clicks
@@ -726,7 +729,8 @@ function ComposeOrchestratorImpl(
       !activeAccountId ||
       detachingComposeRef.current ||
       sendingMailRef.current ||
-      discardingDraftRequestRef.current
+      discardingDraftRequestRef.current ||
+      openMailSaveRef.current
     ) return;
     if (attachmentLoadState) {
       reportError(ATTACHMENT_LOAD_BLOCK_MESSAGE[attachmentLoadState]);
@@ -879,7 +883,7 @@ function ComposeOrchestratorImpl(
     // window bail out instead of each starting their own SMTP send — the
     // button's `disabled` alone is too late, it only applies once React has
     // re-rendered.
-    if (sendingMailRef.current) return;
+    if (sendingMailRef.current || openMailSaveRef.current) return;
     if (attachmentLoadState) {
       reportError(ATTACHMENT_LOAD_BLOCK_MESSAGE[attachmentLoadState]);
       return;
@@ -1166,33 +1170,58 @@ function ComposeOrchestratorImpl(
     }
   };
 
-  // A mail that is opened takes the place of the one being written. Saves what
-  // the user changed in that one first; false when it could not be saved and
-  // therefore has to stay open.
-  const saveOpenMail = async () => {
-    if (
-      !composeOpen ||
-      !composeDirtyRef.current ||
-      sendingMailRef.current ||
-      discardingDraftRequestRef.current
-    ) return true;
+  const saveOpenMailOnce = async () => {
+    if (!composeOpen) return true;
+    // Each of these ends by closing the mail that is open then, which must
+    // not be another one by that time.
+    const busyBeing = sendingMailRef.current
+      ? "sent"
+      : discardingDraftRequestRef.current
+        ? "discarded"
+        : detachingComposeRef.current
+          ? "moved to its own window"
+          : null;
+    if (busyBeing) {
+      pushNotice({
+        type: "info",
+        title: `The mail you are writing is still being ${busyBeing}`,
+        description: "Try again in a moment."
+      });
+      return false;
+    }
+    if (!composeDirtyRef.current) return true;
     if (attachmentLoadState) {
       reportError(ATTACHMENT_LOAD_BLOCK_MESSAGE[attachmentLoadState]);
       return false;
     }
-    const kept = await saveDraftForHandoff().catch(() => null);
-    if (!kept?.saved || (kept.hasContent && !kept.draftId)) {
-      reportError("The mail you are writing could not be saved, so it stays open.");
-      return false;
+    setSavingOpenMail(true);
+    try {
+      const kept = await saveDraftForHandoff().catch(() => null);
+      if (!kept?.saved || (kept.hasContent && !kept.draftId)) {
+        reportError("The mail you are writing could not be saved, so it stays open.");
+        return false;
+      }
+      if (kept.draftId) {
+        pushNotice({
+          type: "info",
+          title: "Saved to Drafts",
+          description: composeSubject.trim() ? composeSubject.trim().slice(0, 180) : undefined
+        });
+      }
+      return true;
+    } finally {
+      setSavingOpenMail(false);
     }
-    if (kept.draftId) {
-      pushNotice({
-        type: "info",
-        title: "Saved to Drafts",
-        description: composeSubject.trim() ? composeSubject.trim().slice(0, 180) : undefined
-      });
-    }
-    return true;
+  };
+
+  // A mail that is opened takes the place of the one being written. Saves what
+  // the user changed in that one first; false when it has to stay open. Mails
+  // opened while that save runs wait for the same save.
+  const saveOpenMail = () => {
+    openMailSaveRef.current ??= saveOpenMailOnce().finally(() => {
+      openMailSaveRef.current = null;
+    });
+    return openMailSaveRef.current;
   };
 
   // Most UI entry points intentionally open compose fire-and-forget. Keep that
@@ -1206,6 +1235,12 @@ function ComposeOrchestratorImpl(
     prefill?: ComposeOpenPrefill
   ) => {
     try {
+      // Saving the open draft can give it another id, and `message` is the
+      // copy from before that save.
+      if (mode === "edit" && !asNew && composeOpen && message?.id === composeDraftIdRef.current) {
+        if (composeView === "minimized") setComposeView("modal");
+        return;
+      }
       if (!(await saveOpenMail())) return;
       await initializeCompose(mode, message, asNew, prefill);
     } catch (error) {
@@ -1446,7 +1481,7 @@ function ComposeOrchestratorImpl(
     draftSavedAt,
     sendingMail,
     discardingDraft,
-    detachingCompose,
+    handingOver: detachingCompose || savingOpenMail,
     detachedWindow,
     composeModalRef,
     composeResizeRef,

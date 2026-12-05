@@ -140,7 +140,8 @@ type ComposeEditorProps = {
   resetKey?: number | string;
   className?: string;
   quotedMessage?: QuotedMessageConfig;
-  onChange: (html: string, text: string) => void;
+  /** `byUser` is false for the content the editor was loaded with. */
+  onChange: (html: string, text: string, byUser: boolean) => void;
   onInlineImage?: (file: File, dataUrl: string) => void;
   onFilesDrop?: (
     files: File[],
@@ -806,6 +807,10 @@ function SourceSyncPlugin({
   return null;
 }
 
+// Marks the update that loads a mail into the editor. Its export differs from
+// the HTML it was given, and nothing else tells it from an edit by the user.
+const LOADED_CONTENT_TAG = "noctua-loaded-content";
+
 function ComposerInitializer({
   initialHtml,
   resetKey
@@ -820,13 +825,16 @@ function ComposerInitializer({
     if (lastAppliedResetRef.current === resetKey) return;
     lastAppliedResetRef.current = resetKey;
     const seedHtml = initialHtml ?? "";
-    editor.update(() => {
-      const root = $getRoot();
-      root.clear();
-      if (!seedHtml.trim() || $appendNodesFromHtml(editor, seedHtml) === 0) {
-        root.append($createParagraphNode());
-      }
-    });
+    editor.update(
+      () => {
+        const root = $getRoot();
+        root.clear();
+        if (!seedHtml.trim() || $appendNodesFromHtml(editor, seedHtml) === 0) {
+          root.append($createParagraphNode());
+        }
+      },
+      { tag: LOADED_CONTENT_TAG }
+    );
   }, [editor, initialHtml, resetKey]);
 
   return null;
@@ -1024,7 +1032,7 @@ const ComposeEditor = forwardRef<ComposeEditorHandle, ComposeEditorProps>(functi
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const [toolbarHeight, setToolbarHeight] = useState(0);
   const changeFrameRef = useRef<number | null>(null);
-  const pendingChangeRef = useRef<{ html: string; text: string } | null>(null);
+  const pendingChangeRef = useRef<{ html: string; text: string; byUser: boolean } | null>(null);
 
   const [showSource, setShowSource] = useState(false);
   const [sourceHtml, setSourceHtml] = useState("");
@@ -1119,17 +1127,19 @@ const ComposeEditor = forwardRef<ComposeEditorHandle, ComposeEditorProps>(functi
         <TablePlugin hasHorizontalScroll />
         <MarkdownShortcutPlugin transformers={TRANSFORMERS} />
         <OnChangePlugin
-          onChange={(editorState, editor) => {
+          onChange={(editorState, editor, tags) => {
             editorState.read(() => {
               const html = cleanLexicalHtml($generateHtmlFromNodes(editor, null));
               const text = $getRoot().getTextContent();
-              pendingChangeRef.current = { html, text };
+              // An edit reported together with a load is still an edit.
+              const editWaiting = changeFrameRef.current !== null && Boolean(pendingChangeRef.current?.byUser);
+              pendingChangeRef.current = { html, text, byUser: editWaiting || !tags.has(LOADED_CONTENT_TAG) };
               if (changeFrameRef.current !== null) return;
               changeFrameRef.current = window.requestAnimationFrame(() => {
                 changeFrameRef.current = null;
                 const payload = pendingChangeRef.current;
                 if (!payload) return;
-                onChange(payload.html, payload.text);
+                onChange(payload.html, payload.text, payload.byUser);
               });
             });
           }}

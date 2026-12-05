@@ -46,7 +46,12 @@ export type ComposeContextValue = {
   draftSavedAt: number | null;
   sendingMail: boolean;
   discardingDraft: boolean;
-  detachingCompose: boolean;
+  /**
+   * The mail is being saved to be handed to another window or to make room
+   * for another mail. It takes no input meanwhile: what was typed after the
+   * save began would be lost.
+   */
+  handingOver: boolean;
   detachedWindow: boolean;
 
   // Refs

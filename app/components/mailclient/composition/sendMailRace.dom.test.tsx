@@ -582,6 +582,122 @@ describe("starting a mail while another is being written", () => {
     expect(rendered.countDraftSaves()).toBe(0);
     expect(subjectField(rendered.view)?.value).toBe("Second mail");
 
+    // Longer than the auto-save debounce: nothing was written in the second
+    // mail either, so it is no draft yet.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    });
+    expect(rendered.countDraftSaves()).toBe(0);
+
+    cleanup();
+  }, 20000);
+
+  it("takes no input while the open mail is saved, and saves it once for every mail started meanwhile", async () => {
+    const notices: NoticeInput[] = [];
+    // Draft saves are held until the gate opens.
+    const rendered = renderCompose({ pushNotice: (notice) => notices.push(notice) });
+    const takesNoInput = () => Boolean(subjectField(rendered.view)?.closest("[inert]"));
+    await writeMail(rendered, "First mail");
+    expect(takesNoInput()).toBe(false);
+
+    await act(async () => {
+      void rendered.handleRef.current?.openCompose("new", undefined, false, { subject: "Second mail" });
+    });
+    await waitFor(() => expect(rendered.countDraftSaves()).toBe(1));
+    expect(subjectField(rendered.view)?.value).toBe("First mail");
+    expect(takesNoInput()).toBe(true);
+
+    await act(async () => {
+      void rendered.handleRef.current?.openCompose("new", undefined, false, { subject: "Third mail" });
+    });
+    await act(async () => {
+      rendered.draftSaveGate.resolve();
+    });
+
+    await waitFor(() => expect(subjectField(rendered.view)?.value).toBe("Third mail"));
+    expect(rendered.countDraftSaves()).toBe(1);
+    expect(notices).toEqual([{ type: "info", title: "Saved to Drafts", description: "First mail" }]);
+    expect(takesNoInput()).toBe(false);
+
+    cleanup();
+  }, 20000);
+
+  it("leaves a mail that is being sent in its place", async () => {
+    const notices: NoticeInput[] = [];
+    const sent = deferred<Response>();
+    const rendered = renderCompose({
+      holdDraftSaves: false,
+      smtpResponse: () => sent.promise,
+      pushNotice: (notice) => notices.push(notice)
+    });
+    await writeMail(rendered, "First mail");
+    await act(async () => {
+      fireEvent.change(rendered.view.baseElement.querySelector("#compose-modal-to")!, {
+        target: { value: "someone@example.test" }
+      });
+    });
+    await act(async () => {
+      fireEvent.click(rendered.sendButton()!);
+    });
+    await waitFor(() => expect(rendered.countSmtpSends()).toBe(1));
+
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("new", undefined, false, { subject: "Second mail" });
+    });
+
+    expect(subjectField(rendered.view)?.value).toBe("First mail");
+    expect(notices).toEqual([
+      {
+        type: "info",
+        title: "The mail you are writing is still being sent",
+        description: "Try again in a moment."
+      }
+    ]);
+
+    await act(async () => {
+      sent.resolve(jsonResponse({ ok: true, sentFolderId: null, sentMessageUid: null }));
+    });
+    await waitFor(() =>
+      expect(notices.map((notice) => notice.title)).toEqual([
+        "The mail you are writing is still being sent",
+        "Email sent."
+      ])
+    );
+    expect(rendered.countDraftSaves()).toBe(0);
+
+    cleanup();
+  }, 20000);
+
+  it("keeps the open draft as it is when it is opened for editing again", async () => {
+    const rendered = renderCompose({ holdDraftSaves: false });
+    const draft = {
+      id: "draft-open",
+      accountId: "acc-test",
+      folderId: "folder-drafts",
+      draft: true,
+      subject: "Draft",
+      from: "me@example.test",
+      to: "recipient@example.test",
+      preview: "Text",
+      date: "2026-08-14T10:00:00.000Z",
+      dateValue: 1,
+      body: "Text",
+      xComposeFormat: "text"
+    } as Message;
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("edit", draft);
+    });
+    await act(async () => {
+      fireEvent.change(subjectField(rendered.view)!, { target: { value: "Draft, changed" } });
+    });
+
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("edit", draft);
+    });
+
+    expect(rendered.countDraftSaves()).toBe(0);
+    expect(subjectField(rendered.view)?.value).toBe("Draft, changed");
+
     cleanup();
   }, 20000);
 });

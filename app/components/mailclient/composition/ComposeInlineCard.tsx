@@ -35,7 +35,7 @@ export default function ComposeInlineCard() {
     popOutCompose,
     openComposeInNewWindow,
     closeDetachedCompose,
-    detachingCompose,
+    handingOver,
     setComposeSubject,
     setComposeTo,
     setComposeCc,
@@ -78,11 +78,12 @@ export default function ComposeInlineCard() {
       size="2"
       variant="surface"
       className={`${threadStyles.card} ${styles.card} ${
-        discardingDraft ? styles.disabled : ""
+        discardingDraft || handingOver ? styles.disabled : ""
       } ${composeDragActive ? composeStyles.composeDropActive : ""}`}
     >
       <article
         className={styles.article}
+        inert={handingOver}
         onDragEnter={handleComposeDragEnter}
         onDragLeave={handleComposeDragLeave}
         onDragOver={handleComposeDragOver}
@@ -111,7 +112,7 @@ export default function ComposeInlineCard() {
                   tooltip="Open in new window"
                   aria-label="Open composer in new window"
                   onClick={openComposeInNewWindow}
-                  disabled={detachingCompose || sendingMail || discardingDraft}
+                  disabled={handingOver || sendingMail || discardingDraft}
                 >
                   <ExternalLink size={14} />
                 </TooltipIconButton>
@@ -153,7 +154,7 @@ export default function ComposeInlineCard() {
           draftSavedAt={draftSavedAt}
           sendingMail={sendingMail}
           discardingDraft={discardingDraft}
-          busy={detachingCompose}
+          busy={handingOver}
           attachmentLoadState={attachmentLoadState}
           handleDiscardDraft={handleDiscardDraft}
           handleSaveDraft={handleSaveDraft}

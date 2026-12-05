@@ -35,3 +35,24 @@ describe("ComposeEditor links", () => {
     expect(latestHtml).not.toContain("target=");
   });
 });
+
+describe("ComposeEditor changes", () => {
+  it("reports the content it is loaded with as not written by the user", async () => {
+    const changes: Array<{ text: string; byUser: boolean }> = [];
+    const editor = (html: string, resetKey: number) => (
+      <ComposeEditor
+        initialHtml={html}
+        resetKey={resetKey}
+        onChange={(_html, text, byUser) => changes.push({ text, byUser })}
+      />
+    );
+    const { rerender } = render(editor("<p>First mail</p>", 1));
+    await waitFor(() => expect(changes.map((change) => change.text)).toContain("First mail"));
+
+    // The next mail is loaded into the editor that is already there.
+    rerender(editor("<p>Second mail</p>", 2));
+    await waitFor(() => expect(changes.map((change) => change.text)).toContain("Second mail"));
+
+    expect(changes.filter((change) => change.byUser)).toEqual([]);
+  });
+});

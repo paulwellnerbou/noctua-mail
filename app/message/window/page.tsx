@@ -18,6 +18,7 @@ import { useWindowTitle } from "@/lib/ui/windowTitle";
 import { notifyDetachedMessageDeleted } from "@/lib/ui/detachedMessageEvents";
 import { getImapFlagBadges, hasHtmlContent } from "@/lib/ui/messageView";
 import { openDetachedWindow } from "@/lib/ui/openDetachedWindow";
+import { saveFile } from "@/lib/ui/saveFile";
 import InAppNoticeStack from "@/app/components/mailclient/InAppNoticeStack";
 import { useDesktopDownloadNotices } from "@/app/components/mailclient/useDesktopDownloadNotices";
 import { useInAppNotices } from "@/app/components/mailclient/useInAppNotices";
@@ -142,13 +143,10 @@ export default function MessageWindowPage() {
       if (!res.ok) return;
       const data = (await res.json()) as { source?: string };
       if (!data?.source) return;
-      const blob = new Blob([data.source], { type: "message/rfc822" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${target.subject || "message"}.eml`;
-      link.click();
-      URL.revokeObjectURL(url);
+      saveFile(
+        new Blob([data.source], { type: "message/rfc822" }),
+        `${target.subject || "message"}.eml`
+      );
     } catch {
       // ignore
     }

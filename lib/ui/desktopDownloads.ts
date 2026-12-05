@@ -1,4 +1,5 @@
 import { invokeDesktopCommand, isDesktopShell, onDesktopEvent } from "@/lib/desktop";
+import { saveFile } from "./saveFile";
 
 /**
  * A download of this page that ended. The shell keeps the path of a saved
@@ -42,15 +43,6 @@ function fileNameFrom(response: Response): string {
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header)?.[1];
   if (encoded) return decodeURIComponent(encoded);
   return /filename="([^"]*)"/i.exec(header)?.[1] ?? "";
-}
-
-/** Has the webview save `file`, which the shell reports like any download. */
-function saveFile(file: Blob, fileName: string): void {
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(file);
-  link.download = fileName;
-  link.click();
-  URL.revokeObjectURL(link.href);
 }
 
 async function fetchAndSave(url: string, givenName: string): Promise<void> {
