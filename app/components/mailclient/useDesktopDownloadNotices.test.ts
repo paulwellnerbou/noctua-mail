@@ -55,7 +55,7 @@ describe("buildDownloadNotice", () => {
 
   it("reports a failed download without an action", () => {
     const notice = buildDownloadNotice(
-      { id: 4, fileName: "report.pdf", success: false },
+      { fileName: "report.pdf", success: false },
       () => {}
     );
 

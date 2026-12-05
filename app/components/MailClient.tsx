@@ -41,6 +41,7 @@ import ComposeOrchestrator, {
 } from "./mailclient/composition/ComposeOrchestrator";
 import type { ComposeMode } from "./mailclient/composition/composeTypes";
 import { parseMailto } from "@/lib/mailto";
+import { onDesktopMailLink } from "@/lib/ui/desktopMailLinks";
 import {
   buildSavedDraftListMessage,
   reconcileSavedDraftMessages
@@ -529,7 +530,7 @@ export default function MailClient({
     buildVersionLabel,
     apiFetch
   });
-  useDesktopDownloadNotices(pushNotice);
+  useDesktopDownloadNotices(pushNotice, { reportError });
 
   const refreshFolders = useCallback(async (accountIdOverride?: string): Promise<Folder[] | null> => {
     const targetAccountId = accountIdOverride?.trim() || activeAccountId;
@@ -1962,6 +1963,14 @@ export default function MailClient({
     pendingMailtoRef.current = null;
     composeHandleRef.current.openCompose("new", undefined, false, prefill);
   }, [currentAccount]);
+  // The desktop shell hands over the mail links followed in its windows.
+  useEffect(
+    () =>
+      onDesktopMailLink((mailto) => {
+        composeHandleRef.current?.openCompose("new", undefined, false, parseMailto(mailto));
+      }),
+    []
+  );
 
   // Topics arrive with the messages API response; a thread's first message wins.
   const messageTopicsById = useMemo(() => {

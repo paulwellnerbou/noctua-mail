@@ -482,7 +482,7 @@ export default function MessageWindowPage() {
       <InAppNoticeStack
         className="inapp-notice-stack-pane"
         state={{ inAppNotices }}
-        actions={{ onOpenNotice: noop, onDismissNotice: dismissNotice }}
+        actions={{ onDismissNotice: dismissNotice }}
       />
     </div>
   );

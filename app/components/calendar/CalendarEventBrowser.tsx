@@ -63,7 +63,7 @@ export default function CalendarEventBrowser({
   const [createDialog, setCreateDialog] = useState<CreateDialogState>({ open: false });
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
   const { inAppNotices, pushNotice, dismissNotice } = useInAppNotices();
-  useDesktopDownloadNotices(pushNotice, showDownloadNotices);
+  useDesktopDownloadNotices(pushNotice, { enabled: showDownloadNotices });
 
   // Toolbar "＋ Event": open a blank dialog (EventDialog defaults to now → +1h).
   const handleCreateEvent = useCallback(() => {
@@ -274,10 +274,7 @@ export default function CalendarEventBrowser({
       <InAppNoticeStack
         className="inapp-notice-stack-pane"
         state={{ inAppNotices }}
-        actions={{
-          onOpenNotice: () => {},
-          onDismissNotice: dismissNotice
-        }}
+        actions={{ onDismissNotice: dismissNotice }}
       />
     </>
   );

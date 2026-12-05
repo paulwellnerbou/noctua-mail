@@ -383,7 +383,6 @@ export default function DetachedComposeWindowClient({
           style={{ zIndex: 100 }}
           state={{ inAppNotices: notices }}
           actions={{
-            onOpenNotice: () => {},
             onDismissNotice: (noticeId) => {
               setNotices((current) => current.filter((notice) => notice.id !== noticeId));
             }

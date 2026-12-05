@@ -17,10 +17,10 @@ describe("useDesktopDownloadNotices", () => {
     const pushed: NoticeInput[] = [];
     const pushNotice = (notice: NoticeInput) => pushed.push(notice);
     const mailClient = renderHook(() => useDesktopDownloadNotices(pushNotice));
-    renderHook(() => useDesktopDownloadNotices(pushNotice, false));
+    renderHook(() => useDesktopDownloadNotices(pushNotice, { enabled: false }));
 
     endDownload({ id: 1, fileName: "report.pdf", success: true });
-    endDownload({ id: 2, fileName: "broken.bin", success: false });
+    endDownload({ fileName: "broken.bin", success: false });
 
     expect(pushed.map((notice) => [notice.title, notice.description])).toEqual([
       ["Download finished", "report.pdf"],
@@ -36,7 +36,7 @@ describe("useDesktopDownloadNotices", () => {
     const pushed: NoticeInput[] = [];
     const pushNotice = (notice: NoticeInput) => pushed.push(notice);
     const { rerender } = renderHook(
-      ({ enabled }: { enabled: boolean }) => useDesktopDownloadNotices(pushNotice, enabled),
+      ({ enabled }: { enabled: boolean }) => useDesktopDownloadNotices(pushNotice, { enabled }),
       { initialProps: { enabled: false } }
     );
 
@@ -46,5 +46,21 @@ describe("useDesktopDownloadNotices", () => {
     rerender({ enabled: true });
     endDownload({ id: 2, fileName: "seen.pdf", success: true });
     expect(pushed.map((notice) => notice.description)).toEqual(["seen.pdf"]);
+  });
+
+  it("puts what went wrong on the error list of a window that keeps one", () => {
+    const pushed: NoticeInput[] = [];
+    const reported: string[] = [];
+    renderHook(() =>
+      useDesktopDownloadNotices((notice) => pushed.push(notice), {
+        reportError: (message) => reported.push(message)
+      })
+    );
+
+    endDownload({ fileName: "broken.bin", success: false });
+    endDownload({ id: 2, fileName: "report.pdf", success: true });
+
+    expect(reported).toEqual(["Download failed: broken.bin"]);
+    expect(pushed.map((notice) => notice.title)).toEqual(["Download finished"]);
   });
 });

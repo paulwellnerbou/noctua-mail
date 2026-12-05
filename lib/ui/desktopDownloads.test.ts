@@ -25,7 +25,7 @@ describe("desktop downloads", () => {
     const page = openShellPage();
     const ended: DesktopDownload[] = [];
     const stop = onDesktopDownloadFinished((download) => ended.push(download));
-    const failed: DesktopDownload = { id: 8, fileName: "notes.txt", success: false };
+    const failed: DesktopDownload = { fileName: "notes.txt", success: false };
 
     raiseShellEvent(page, "noctua:download-finished", saved);
     raiseShellEvent(page, "noctua:download-finished", failed);

@@ -13,7 +13,7 @@ use std::{
 use tauri::{
     ipc::CapabilityBuilder,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
-    webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse},
+    webview::{DownloadEvent, NewWindowResponse},
     AppHandle, Manager, Url, Webview, WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_notification::{ActionPerformed, NotificationExt};
@@ -38,7 +38,11 @@ const NOTIFICATION_PROBE_PERMISSION: &str = "notification:allow-is-permission-gr
 /// The shell plugin puts a script into every page that takes the clicks on
 /// links meant for a new window and asks the shell to open them, which it
 /// does for web, mail and phone links only. Refused, such a link does nothing.
+/// The mail app takes the clicks on mail links before that script does.
 const LINK_OPEN_PERMISSION: &str = "shell:allow-open";
+/// The DOM event that offers the mail app in the main window a `mailto:` link
+/// to write the mail for. The mail app takes the link by cancelling the event.
+const MAIL_LINK_EVENT: &str = "noctua:mail-link";
 /// The DOM event that tells a page that a download it started has ended.
 const DOWNLOAD_FINISHED_EVENT: &str = "noctua:download-finished";
 /// How many saved downloads `reveal_download` can still show.
@@ -81,6 +85,9 @@ struct Downloads {
     /// Each with the URL the webview reports its end by. A `data:` URL holds
     /// the whole file, so it is kept no longer than the download runs.
     running: Vec<(String, Download)>,
+    /// Ends that `finish` holds back, each with its window, its URL and
+    /// whether the download was saved.
+    held_ends: Vec<(String, String, bool)>,
     /// Saved downloads, oldest first, for `reveal_download`.
     saved: VecDeque<Download>,
 }
@@ -97,36 +104,78 @@ impl Downloads {
         self.running.push((url.to_string(), download));
     }
 
-    /// Ends the oldest running download of `url` in `window` and returns it.
+    /// Takes the report that a download of `url` in `window` has ended and
+    /// returns the downloads whose end is known by it, oldest first, each
+    /// with whether it was saved. That is the one download, unless the window
+    /// runs several of this URL. The webview does not say which of them it
+    /// means, so their ends are held back until all have ended. If they did
+    /// not end alike, the saved ones are those with the most bytes on disk,
+    /// as `size_of` reads them: a failed download leaves part of the file at
+    /// most.
+    ///
     /// `saved_to` is the path the webview reports, where it reports one. A
-    /// download that succeeded stays known to `reveal_download`.
+    /// saved download stays known to `reveal_download`.
     fn finish(
         &mut self,
         window: &str,
         url: &Url,
         saved_to: Option<PathBuf>,
         success: bool,
-    ) -> Option<Download> {
-        let index = self
-            .running
-            .iter()
-            .position(|(started, download)| download.window == window && started == url.as_str())?;
-        let (_, mut download) = self.running.remove(index);
-        if let Some(path) = saved_to {
+        size_of: impl Fn(&Path) -> Option<u64>,
+    ) -> Vec<(Download, bool)> {
+        let is_running =
+            |(started, download): &(String, Download)| download.window == window && started == url.as_str();
+        let is_held = |(of_window, of_url, _): &(String, String, bool)| of_window == window && of_url == url.as_str();
+
+        let running = self.running.iter().filter(|entry| is_running(entry)).count();
+        if running == 0 {
+            return Vec::new();
+        }
+        self.held_ends.push((window.to_owned(), url.to_string(), success));
+        if self.held_ends.iter().filter(|end| is_held(end)).count() < running {
+            return Vec::new();
+        }
+
+        let (ends, held_ends): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held_ends).into_iter().partition(is_held);
+        self.held_ends = held_ends;
+        let saved = ends.iter().filter(|(_, _, saved)| *saved).count();
+        let (ended, running): (Vec<_>, Vec<_>) = std::mem::take(&mut self.running).into_iter().partition(is_running);
+        self.running = running;
+        let mut ended: Vec<Download> = ended.into_iter().map(|(_, download)| download).collect();
+
+        if let ([download], Some(path)) = (ended.as_mut_slice(), saved_to) {
             download.path = path;
         }
-        if success {
+        if saved > 0 && saved < ended.len() {
+            // Stable, so of files of one size the older download is the saved one.
+            ended.sort_by_key(|download| std::cmp::Reverse(size_of(&download.path)));
+        }
+        let mut ended: Vec<(Download, bool)> = ended
+            .into_iter()
+            .enumerate()
+            .map(|(rank, download)| (download, rank < saved))
+            .collect();
+        ended.sort_by_key(|(download, _)| download.id);
+
+        for (download, _) in ended.iter().filter(|(_, saved)| *saved) {
             if self.saved.len() == REVEALABLE_DOWNLOADS {
                 self.saved.pop_front();
             }
             self.saved.push_back(download.clone());
         }
-        Some(download)
+        ended
     }
 
     /// A closed window gets no report, and the webview may never send one.
     fn forget_window(&mut self, window: &str) {
         self.running.retain(|(_, download)| download.window != window);
+        self.held_ends.retain(|(of_window, _, _)| of_window != window);
+    }
+
+    /// Whether a running or a saved download has its file at `path`.
+    fn has_file_at(&self, path: &Path) -> bool {
+        self.running.iter().any(|(_, download)| download.path == path)
+            || self.saved.iter().any(|download| download.path == path)
     }
 
     /// The saved download `id`, for a page of the server that started it.
@@ -510,7 +559,7 @@ fn resolve_webview_url(url: &str, base: Option<&Url>) -> Result<tauri::WebviewUr
 }
 
 /// Opens a new detached WebView window (used instead of window.open, which
-/// `on_new_window` answers by opening the link outside the app). Accepts
+/// the shell answers by following the link out of the app). Accepts
 /// app-relative paths (e.g. "/message/window?messageId=...") or
 /// fully-qualified http(s) URLs.
 // Not on the main thread: building a window there deadlocks on Windows.
@@ -536,7 +585,7 @@ fn open_detached_window(
         .title(title)
         .inner_size(f64::from(width), f64::from(height))
         .resizable(true);
-    watch_pages(window)
+    watch_pages(&app, window)
         .build()
         .map_err(|e| format!("Failed to open window: {e}"))?;
 
@@ -590,27 +639,94 @@ fn clicked_target<'a>(performed: &'a ActionPerformed, page: &Url) -> Option<&'a 
 }
 
 /// Gives a window what every window of the app needs to do for its pages,
-/// which the webview does not do by itself: report downloads and open links.
+/// which the webview does not do by itself: report downloads and follow the
+/// links that leave a page.
 fn watch_pages<'a, M: Manager<tauri::Wry>>(
+    app: &AppHandle,
     window: WebviewWindowBuilder<'a, tauri::Wry, M>,
 ) -> WebviewWindowBuilder<'a, tauri::Wry, M> {
-    window.on_download(on_download).on_new_window(on_new_window)
+    let (for_new_windows, for_navigation) = (app.clone(), app.clone());
+    window
+        .on_download(on_download)
+        // The mail app opens links in a new window, in a browser a new tab.
+        // The shell has neither. Web links in the page itself never get
+        // here: see `LINK_OPEN_PERMISSION`.
+        .on_new_window(move |link, _features| {
+            follow_link(&for_new_windows, &link);
+            NewWindowResponse::Deny
+        })
+        // A page or frame can also send itself to a mail address or a phone
+        // number, which the webview can only fail to load.
+        .on_navigation(move |url| {
+            if !is_no_page(url) {
+                return true;
+            }
+            follow_link(&for_navigation, url);
+            false
+        })
 }
 
-/// The mail app opens links in a new window, in a browser a new tab. The
-/// shell has neither, so the link goes to the system's default app. Links in
-/// the page itself never get here: see `LINK_OPEN_PERMISSION`.
-fn on_new_window(url: Url, _features: NewWindowFeatures) -> NewWindowResponse<tauri::Wry> {
-    if opens_outside_the_app(&url) {
-        let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+/// Mail addresses and phone numbers: links that the webview has no page for.
+fn is_no_page(url: &Url) -> bool {
+    matches!(url.scheme(), "mailto" | "tel")
+}
+
+/// Where a link that leaves its page is taken.
+#[derive(Debug, PartialEq)]
+enum LinkTarget {
+    /// The mail app in the main window: the app is the mail program here.
+    MailApp,
+    /// The system's default app for this kind of link.
+    System,
+}
+
+/// Mail decides where its links point, so only web, mail and phone links are
+/// followed; a link of any other kind could start a program.
+fn link_target(link: &Url) -> Option<LinkTarget> {
+    match link.scheme() {
+        "mailto" => Some(LinkTarget::MailApp),
+        "http" | "https" | "tel" => Some(LinkTarget::System),
+        _ => None,
     }
-    NewWindowResponse::Deny
 }
 
-/// Mail decides where its links point, so only the kinds of link that the
-/// shell plugin opens as well leave the app; any other could start a program.
-fn opens_outside_the_app(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https" | "mailto" | "tel")
+fn follow_link(app: &AppHandle, link: &Url) {
+    match link_target(link) {
+        Some(LinkTarget::MailApp) => write_mail(app, link),
+        Some(LinkTarget::System) => {
+            let _ = tauri_plugin_opener::open_url(link.as_str(), None::<&str>);
+        }
+        None => {}
+    }
+}
+
+/// Has the mail app in the main window write the mail that the `mailto:`
+/// link asks for, whichever window the link was followed in.
+fn write_mail(app: &AppHandle, link: &Url) {
+    let Ok(window) = main_window(app) else {
+        return;
+    };
+    // The start page, shown while the connection is changed, writes no mail.
+    let base = app.state::<ShellState>().base_url.lock().unwrap().clone();
+    if !base.is_some_and(|base| window.url().is_ok_and(|page| page.origin() == base.origin())) {
+        return;
+    }
+    bring_forward(&window);
+    let _ = window.eval(mail_link_script(link));
+}
+
+/// Script that offers `link` to the mail app in a page. If the page does not
+/// take it, as the mail app of a server older than this shell does not, the
+/// page asks for the system's mail program instead, which
+/// `LINK_OPEN_PERMISSION` lets it do.
+fn mail_link_script(link: &Url) -> String {
+    // JSON is valid JavaScript, so none of the values needs escaping.
+    let event = serde_json::Value::from(MAIL_LINK_EVENT);
+    let link = serde_json::Value::from(link.as_str());
+    format!(
+        "if (window.dispatchEvent(new CustomEvent({event}, {{ detail: {{ url: {link} }}, cancelable: true }}))) \
+         window.__TAURI_INTERNALS__.invoke(\"plugin:shell|open\", {{ path: {link} }});"
+    )
 }
 
 /// Whether `page` comes from `origin`, as `Origin::ascii_serialization` wrote
@@ -661,18 +777,40 @@ fn on_download(webview: Webview, event: DownloadEvent<'_>) -> bool {
             }
         }
         DownloadEvent::Finished { url, path, success } => {
-            let finished = state
-                .downloads
-                .lock()
-                .unwrap()
-                .finish(webview.label(), &url, path, success);
-            if let Some(download) = finished {
-                tell_page_of_download(&webview, &download, success);
+            let ended = {
+                let mut downloads = state.downloads.lock().unwrap();
+                let ended = downloads.finish(webview.label(), &url, path, success, file_size);
+                for (download, saved) in &ended {
+                    // Two downloads can be given one name when they start in
+                    // the same instant; the file is then the other one's.
+                    if !saved && !downloads.has_file_at(&download.path) {
+                        remove_partial_file(&download.path);
+                    }
+                }
+                ended
+            };
+            for (download, saved) in &ended {
+                tell_page_of_download(&webview, download, *saved);
             }
         }
         _ => {}
     }
     true
+}
+
+fn file_size(path: &Path) -> Option<u64> {
+    fs::metadata(path).ok().map(|file| file.len())
+}
+
+/// Removes what a failed download left. The webview on macOS writes a
+/// download straight into the file it is saved as and leaves the part it got
+/// there, which looks like the real file. The other webviews write under
+/// another name until the end, so there `path` may by now be a file of
+/// someone else.
+fn remove_partial_file(path: &Path) {
+    if cfg!(target_os = "macos") {
+        let _ = fs::remove_file(path);
+    }
 }
 
 /// Raises `DOWNLOAD_FINISHED_EVENT` in the page that started `download`,
@@ -830,7 +968,7 @@ fn main() {
                 .iter()
                 .find(|window| window.label == MAIN_WINDOW)
                 .ok_or("tauri.conf.json defines no main window")?;
-            watch_pages(WebviewWindowBuilder::from_config(app.handle(), main)?).build()?;
+            watch_pages(app.handle(), WebviewWindowBuilder::from_config(app.handle(), main)?).build()?;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1019,14 +1157,27 @@ mod tests {
     }
 
     #[test]
-    fn only_links_to_the_web_mail_addresses_and_phone_numbers_leave_the_app() {
-        for link in [
-            "https://example.com/offer?id=1#top",
-            "http://example.com/",
-            "mailto:someone@example.com?subject=Hello",
-            "tel:+15550100",
-        ] {
-            assert!(opens_outside_the_app(&address(link)), "{link}");
+    fn mail_link_script_offers_the_link_and_falls_back_to_the_system() {
+        let link = address("mailto:list@example.com?subject=</script>`${alert(1)}`\"'&body=a%0Ab");
+        let quoted = serde_json::to_string(link.as_str()).unwrap();
+        assert_eq!(
+            mail_link_script(&link),
+            format!(
+                "if (window.dispatchEvent(new CustomEvent(\"noctua:mail-link\", \
+                 {{ detail: {{ url: {quoted} }}, cancelable: true }}))) \
+                 window.__TAURI_INTERNALS__.invoke(\"plugin:shell|open\", {{ path: {quoted} }});"
+            )
+        );
+        assert_eq!(serde_json::from_str::<String>(&quoted).unwrap(), link.as_str());
+    }
+
+    #[test]
+    fn mail_links_go_to_the_mail_app_and_web_and_phone_links_to_the_system() {
+        for link in ["mailto:someone@example.com?subject=Hello", "mailto:list@example.com"] {
+            assert_eq!(link_target(&address(link)), Some(LinkTarget::MailApp), "{link}");
+        }
+        for link in ["https://example.com/offer?id=1#top", "http://example.com/", "tel:+15550100"] {
+            assert_eq!(link_target(&address(link)), Some(LinkTarget::System), "{link}");
         }
         for link in [
             "file:///Applications/Calculator.app",
@@ -1035,63 +1186,165 @@ mod tests {
             "blob:https://mail.example.com/0f1e2d3c",
             "smb://files.example.com/share",
             "ms-msdt:/id",
+            "about:srcdoc",
+            "tauri://localhost/#change",
         ] {
-            assert!(!opens_outside_the_app(&address(link)), "{link}");
+            assert_eq!(link_target(&address(link)), None, "{link}");
         }
     }
 
     #[test]
-    fn a_finished_download_is_the_oldest_one_of_its_window_and_address() {
-        let origin = "https://mail.example.com".to_string();
+    fn only_a_mail_address_or_phone_number_stops_a_page_from_going_there() {
+        for page in [
+            "https://mail.example.com/?folder=inbox",
+            "http://127.0.0.1:3654/",
+            "tauri://localhost/#change",
+            "about:srcdoc",
+            "blob:https://mail.example.com/0f1e2d3c",
+        ] {
+            assert!(!is_no_page(&address(page)), "{page}");
+        }
+        for link in ["mailto:list@example.com?subject=unsubscribe", "tel:+15550100"] {
+            assert!(is_no_page(&address(link)), "{link}");
+        }
+    }
+
+    const MAIL_SERVER: &str = "https://mail.example.com";
+
+    /// Sizes of the files on disk, for downloads that did not end alike.
+    type Sizes<'a> = &'a [(&'a str, u64)];
+
+    /// Reports the end of a download and returns the file name and outcome
+    /// of each download that the shell then tells the page about.
+    fn end(downloads: &mut Downloads, window: &str, url: &Url, success: bool, sizes: Sizes) -> Vec<(String, bool)> {
+        let size_of = |path: &Path| {
+            sizes
+                .iter()
+                .find(|(file, _)| Path::new(file) == path)
+                .map(|(_, size)| *size)
+        };
+        downloads
+            .finish(window, url, None, success, size_of)
+            .into_iter()
+            .map(|(download, saved)| (download.path.file_name().unwrap().to_string_lossy().into_owned(), saved))
+            .collect()
+    }
+
+    fn named(outcomes: &[(&str, bool)]) -> Vec<(String, bool)> {
+        outcomes.iter().map(|(name, saved)| (name.to_string(), *saved)).collect()
+    }
+
+    #[test]
+    fn a_download_ends_in_the_window_and_with_the_address_it_started() {
         let report = address("https://mail.example.com/api/attachments/1");
         let photo = address("https://mail.example.com/api/attachments/2");
         let mut downloads = Downloads::default();
-        downloads.start("main", origin.clone(), &report, "/downloads/report.pdf".into());
-        downloads.start("noctua-popup-1", origin.clone(), &report, "/downloads/report (1).pdf".into());
-        downloads.start("main", origin.clone(), &photo, "/downloads/photo.jpg".into());
-        downloads.start("main", origin.clone(), &report, "/downloads/report (2).pdf".into());
+        downloads.start("main", MAIL_SERVER.into(), &report, "/downloads/report.pdf".into());
+        downloads.start("noctua-popup-1", MAIL_SERVER.into(), &report, "/downloads/report (1).pdf".into());
+        downloads.start("main", MAIL_SERVER.into(), &photo, "/downloads/photo.jpg".into());
 
-        let finished = |downloads: &mut Downloads, window: &str, url: &Url| {
-            downloads
-                .finish(window, url, None, true)
-                .map(|download| download.path)
-        };
+        assert_eq!(end(&mut downloads, "noctua-popup-1", &photo, true, &[]), named(&[]));
         assert_eq!(
-            finished(&mut downloads, "noctua-popup-1", &report),
-            Some("/downloads/report (1).pdf".into())
+            end(&mut downloads, "noctua-popup-1", &report, true, &[]),
+            named(&[("report (1).pdf", true)])
         );
-        assert_eq!(finished(&mut downloads, "main", &report), Some("/downloads/report.pdf".into()));
-        assert_eq!(finished(&mut downloads, "main", &report), Some("/downloads/report (2).pdf".into()));
-        assert_eq!(finished(&mut downloads, "main", &report), None);
-        assert_eq!(finished(&mut downloads, "noctua-popup-1", &photo), None);
+        assert_eq!(end(&mut downloads, "main", &photo, false, &[]), named(&[("photo.jpg", false)]));
+        assert_eq!(end(&mut downloads, "main", &report, true, &[]), named(&[("report.pdf", true)]));
+        assert_eq!(end(&mut downloads, "main", &report, true, &[]), named(&[]));
+    }
+
+    #[test]
+    fn downloads_of_one_address_in_one_window_are_reported_when_all_have_ended() {
+        let url = address("https://mail.example.com/api/attachments/1");
+        for saved in [true, false] {
+            let mut downloads = Downloads::default();
+            downloads.start("main", MAIL_SERVER.into(), &url, "/downloads/report.pdf".into());
+            downloads.start("main", MAIL_SERVER.into(), &url, "/downloads/report (1).pdf".into());
+
+            assert_eq!(end(&mut downloads, "main", &url, saved, &[]), named(&[]));
+            downloads.start("main", MAIL_SERVER.into(), &url, "/downloads/report (2).pdf".into());
+            assert_eq!(end(&mut downloads, "main", &url, saved, &[]), named(&[]));
+            assert_eq!(
+                end(&mut downloads, "main", &url, saved, &[]),
+                named(&[("report.pdf", saved), ("report (1).pdf", saved), ("report (2).pdf", saved)])
+            );
+            assert!(downloads.running.is_empty() && downloads.held_ends.is_empty());
+        }
+    }
+
+    #[test]
+    fn of_downloads_that_did_not_end_alike_the_whole_files_are_the_saved_ones() {
+        let url = address("https://mail.example.com/api/attachments/1");
+        let page = address("https://mail.example.com/");
+        // The second file is whole, the first a part, the third was never written.
+        let sizes: Sizes = &[("/downloads/report.pdf", 1_000), ("/downloads/report (1).pdf", 5_000)];
+        // The webview reports the ends in any order.
+        for ends in [[true, false, false], [false, true, false], [false, false, true]] {
+            let mut downloads = Downloads::default();
+            downloads.start("main", MAIL_SERVER.into(), &url, "/downloads/report.pdf".into());
+            downloads.start("main", MAIL_SERVER.into(), &url, "/downloads/report (1).pdf".into());
+            downloads.start("main", MAIL_SERVER.into(), &url, "/downloads/report (2).pdf".into());
+
+            assert_eq!(end(&mut downloads, "main", &url, ends[0], sizes), named(&[]));
+            assert_eq!(end(&mut downloads, "main", &url, ends[1], sizes), named(&[]));
+            assert_eq!(
+                end(&mut downloads, "main", &url, ends[2], sizes),
+                named(&[("report.pdf", false), ("report (1).pdf", true), ("report (2).pdf", false)])
+            );
+            assert_eq!(downloads.saved(1, &page), None);
+            assert!(downloads.saved(2, &page).is_some());
+        }
     }
 
     #[test]
     fn a_closed_window_takes_its_running_downloads_with_it() {
-        let origin = "https://mail.example.com".to_string();
         let url = address("https://mail.example.com/api/attachments/1");
         let mut downloads = Downloads::default();
-        downloads.start("main", origin.clone(), &url, "/downloads/report.pdf".into());
-        downloads.start("noctua-popup-1", origin, &url, "/downloads/report (1).pdf".into());
-        let saved = downloads.finish("noctua-popup-1", &url, None, true).unwrap().id;
-        downloads.start("noctua-popup-1", "https://mail.example.com".into(), &url, "/downloads/report (2).pdf".into());
+        downloads.start("main", MAIL_SERVER.into(), &url, "/downloads/report.pdf".into());
+        downloads.start("noctua-popup-1", MAIL_SERVER.into(), &url, "/downloads/report (1).pdf".into());
+        assert_eq!(
+            end(&mut downloads, "noctua-popup-1", &url, true, &[]),
+            named(&[("report (1).pdf", true)])
+        );
+        // Two of one address, one of them ended: its end is held back.
+        downloads.start("noctua-popup-1", MAIL_SERVER.into(), &url, "/downloads/report (2).pdf".into());
+        downloads.start("noctua-popup-1", MAIL_SERVER.into(), &url, "/downloads/report (3).pdf".into());
+        assert_eq!(end(&mut downloads, "noctua-popup-1", &url, true, &[]), named(&[]));
 
         downloads.forget_window("noctua-popup-1");
 
-        assert_eq!(downloads.finish("noctua-popup-1", &url, None, true), None);
-        assert!(downloads.saved(saved, &url).is_some());
-        assert!(downloads.finish("main", &url, None, true).is_some());
+        assert!(downloads.held_ends.is_empty());
+        assert_eq!(end(&mut downloads, "noctua-popup-1", &url, true, &[]), named(&[]));
+        assert!(downloads.saved(2, &url).is_some());
+        assert_eq!(end(&mut downloads, "main", &url, true, &[]), named(&[("report.pdf", true)]));
+    }
+
+    #[test]
+    fn a_file_belongs_to_the_running_and_the_saved_downloads() {
+        let url = address("https://mail.example.com/api/attachments/1");
+        let other = address("https://mail.example.com/api/attachments/2");
+        let mut downloads = Downloads::default();
+        downloads.start("main", MAIL_SERVER.into(), &url, "/downloads/report.pdf".into());
+        downloads.start("main", MAIL_SERVER.into(), &other, "/downloads/photo.jpg".into());
+        assert!(downloads.has_file_at(Path::new("/downloads/report.pdf")));
+
+        end(&mut downloads, "main", &url, true, &[]);
+        end(&mut downloads, "main", &other, false, &[]);
+
+        assert!(downloads.has_file_at(Path::new("/downloads/report.pdf")));
+        assert!(!downloads.has_file_at(Path::new("/downloads/photo.jpg")));
     }
 
     #[test]
     fn the_path_the_webview_reports_replaces_the_planned_one() {
         let url = address("https://mail.example.com/api/attachments/1");
         let mut downloads = Downloads::default();
-        downloads.start("main", "https://mail.example.com".into(), &url, "/downloads/report.pdf".into());
+        downloads.start("main", MAIL_SERVER.into(), &url, "/downloads/report.pdf".into());
 
-        let finished = downloads
-            .finish("main", &url, Some("/elsewhere/report.pdf".into()), true)
-            .unwrap();
+        let ended = downloads.finish("main", &url, Some("/elsewhere/report.pdf".into()), true, |_| None);
+        let [(finished, true)] = ended.as_slice() else {
+            panic!("unexpected result: {ended:?}");
+        };
         assert_eq!(finished.path, PathBuf::from("/elsewhere/report.pdf"));
         assert_eq!(
             downloads.saved(finished.id, &url).map(|download| &download.path),
@@ -1101,12 +1354,11 @@ mod tests {
 
     #[test]
     fn only_the_newest_saved_downloads_can_be_shown() {
-        let origin = "https://mail.example.com".to_string();
         let mut downloads = Downloads::default();
         let download = |downloads: &mut Downloads, success: bool| {
             let url = address("https://mail.example.com/api/attachments/1");
-            downloads.start("main", origin.clone(), &url, "/downloads/report.pdf".into());
-            downloads.finish("main", &url, None, success).unwrap().id
+            downloads.start("main", MAIL_SERVER.into(), &url, "/downloads/report.pdf".into());
+            downloads.finish("main", &url, None, success, |_| None)[0].0.id
         };
 
         let page = address("https://mail.example.com/");
@@ -1129,8 +1381,8 @@ mod tests {
     fn a_saved_download_can_only_be_shown_by_the_server_that_started_it() {
         let url = address("https://mail.example.com/api/attachments/1");
         let mut downloads = Downloads::default();
-        downloads.start("main", "https://mail.example.com".into(), &url, "/downloads/report.pdf".into());
-        let id = downloads.finish("main", &url, None, true).unwrap().id;
+        downloads.start("main", MAIL_SERVER.into(), &url, "/downloads/report.pdf".into());
+        let id = downloads.finish("main", &url, None, true, |_| None)[0].0.id;
 
         assert!(downloads.saved(id, &address("https://mail.example.com/message/window")).is_some());
         assert_eq!(downloads.saved(id, &address("https://other.example.com/")), None);
