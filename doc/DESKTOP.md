@@ -29,7 +29,13 @@ The webview saves a download straight into the Downloads folder and shows nothin
 
 The page never learns the path, which would tell a server the name of the user's home folder. To show the file it passes the id to `reveal_download`, and the shell shows only files it saved itself in this run (the last 50), and only to a page of the server that started the download.
 
-The main window is built in `setup`, not from `tauri.conf.json` (`"create": false` there): only a window built in code can be given a download handler.
+## Links
+
+The mail app opens a link in a new window (`target="_blank"` or `window.open`), which a browser shows as a new tab. The shell has no such windows and hands the link to the system's default app instead: the browser for `http(s)` links, the mail and phone programs for `mailto:` and `tel:`. A link of any other kind does nothing, since mail decides where its links point and such a link could start a program.
+
+Two things do this. A click on a link in the page itself is taken by a script that the shell plugin puts into every page; it asks the shell to open the link, and the mail pages are granted `shell:allow-open` for that. A link in an HTML mail, which is shown in a frame that this script does not reach, and `window.open` ask the webview for a new window, which the shell answers by opening the link (`on_new_window`).
+
+The main window is built in `setup`, not from `tauri.conf.json` (`"create": false` there): only a window built in code can be given the download and link handlers (`watch_pages`).
 
 ## Prerequisites (one-time)
 

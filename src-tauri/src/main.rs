@@ -13,8 +13,8 @@ use std::{
 use tauri::{
     ipc::CapabilityBuilder,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
-    webview::DownloadEvent,
-    AppHandle, Manager, Url, Webview, WebviewWindow,
+    webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse},
+    AppHandle, Manager, Url, Webview, WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_notification::{ActionPerformed, NotificationExt};
 use tauri_plugin_shell::{process::CommandChild, ShellExt};
@@ -35,6 +35,10 @@ const NOTIFICATION_TARGET: &str = "target";
 /// whether notifications are permitted. Pages get none of the plugin's other
 /// commands, but refusing this one would leave a failed call in each page.
 const NOTIFICATION_PROBE_PERMISSION: &str = "notification:allow-is-permission-granted";
+/// The shell plugin puts a script into every page that takes the clicks on
+/// links meant for a new window and asks the shell to open them, which it
+/// does for web, mail and phone links only. Refused, such a link does nothing.
+const LINK_OPEN_PERMISSION: &str = "shell:allow-open";
 /// The DOM event that tells a page that a download it started has ended.
 const DOWNLOAD_FINISHED_EVENT: &str = "noctua:download-finished";
 /// How many saved downloads `reveal_download` can still show.
@@ -419,10 +423,10 @@ fn start_local_server(app: &AppHandle) -> Result<Url, String> {
     Ok(Url::parse(&format!("http://127.0.0.1:{port}/")).expect("the local server URL is valid"))
 }
 
-/// Lets the mail pages served from `base` open windows, set their titles,
-/// show notifications and show their downloads in the file manager. They are
-/// not bundled with the app, and Tauri refuses commands from such pages
-/// unless a capability names their origin.
+/// Lets the mail pages served from `base` open windows and links, set their
+/// titles, show notifications and show their downloads in the file manager.
+/// They are not bundled with the app, and Tauri refuses commands from such
+/// pages unless a capability names their origin.
 fn allow_mail_page_commands(app: &AppHandle, base: &Url) -> tauri::Result<()> {
     let origin = base.origin().ascii_serialization();
     let state = app.state::<ShellState>();
@@ -440,7 +444,8 @@ fn allow_mail_page_commands(app: &AppHandle, base: &Url) -> tauri::Result<()> {
             .permission("allow-set-window-title")
             .permission("allow-show-notification")
             .permission("allow-reveal-download")
-            .permission(NOTIFICATION_PROBE_PERMISSION),
+            .permission(NOTIFICATION_PROBE_PERMISSION)
+            .permission(LINK_OPEN_PERMISSION),
     )?;
     origins.insert(origin);
     Ok(())
@@ -520,11 +525,11 @@ fn open_detached_window(
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| APP_TITLE.to_owned());
 
-    tauri::WebviewWindowBuilder::new(&app, label, webview_url)
+    let window = WebviewWindowBuilder::new(&app, label, webview_url)
         .title(title)
         .inner_size(f64::from(width), f64::from(height))
-        .resizable(true)
-        .on_download(on_download)
+        .resizable(true);
+    watch_pages(window)
         .build()
         .map_err(|e| format!("Failed to open window: {e}"))?;
 
@@ -575,6 +580,30 @@ fn clicked_target<'a>(performed: &'a ActionPerformed, page: &Url) -> Option<&'a 
         return None;
     }
     extra.get(NOTIFICATION_TARGET)
+}
+
+/// Gives a window what every window of the app needs to do for its pages,
+/// which the webview does not do by itself: report downloads and open links.
+fn watch_pages<'a, M: Manager<tauri::Wry>>(
+    window: WebviewWindowBuilder<'a, tauri::Wry, M>,
+) -> WebviewWindowBuilder<'a, tauri::Wry, M> {
+    window.on_download(on_download).on_new_window(on_new_window)
+}
+
+/// The mail app opens links in a new window, in a browser a new tab. The
+/// shell has neither, so the link goes to the system's default app. Links in
+/// the page itself never get here: see `LINK_OPEN_PERMISSION`.
+fn on_new_window(url: Url, _features: NewWindowFeatures) -> NewWindowResponse<tauri::Wry> {
+    if opens_outside_the_app(&url) {
+        let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+    }
+    NewWindowResponse::Deny
+}
+
+/// Mail decides where its links point, so only the kinds of link that the
+/// shell plugin opens as well leave the app; any other could start a program.
+fn opens_outside_the_app(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "mailto" | "tel")
 }
 
 /// Whether `page` comes from `origin`, as `Origin::ascii_serialization` wrote
@@ -785,7 +814,7 @@ fn main() {
             }
 
             // Built here, not by Tauri from the configuration: only a window
-            // built in code can be given a download handler.
+            // built in code can be given the handlers of `watch_pages`.
             let main = app
                 .config()
                 .app
@@ -793,9 +822,7 @@ fn main() {
                 .iter()
                 .find(|window| window.label == MAIN_WINDOW)
                 .ok_or("tauri.conf.json defines no main window")?;
-            tauri::WebviewWindowBuilder::from_config(app.handle(), main)?
-                .on_download(on_download)
-                .build()?;
+            watch_pages(WebviewWindowBuilder::from_config(app.handle(), main)?).build()?;
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -975,6 +1002,28 @@ mod tests {
 
     fn address(url: &str) -> Url {
         Url::parse(url).unwrap()
+    }
+
+    #[test]
+    fn only_links_to_the_web_mail_addresses_and_phone_numbers_leave_the_app() {
+        for link in [
+            "https://example.com/offer?id=1#top",
+            "http://example.com/",
+            "mailto:someone@example.com?subject=Hello",
+            "tel:+15550100",
+        ] {
+            assert!(opens_outside_the_app(&address(link)), "{link}");
+        }
+        for link in [
+            "file:///Applications/Calculator.app",
+            "javascript:alert(1)",
+            "data:text/html,<p>hello</p>",
+            "blob:https://mail.example.com/0f1e2d3c",
+            "smb://files.example.com/share",
+            "ms-msdt:/id",
+        ] {
+            assert!(!opens_outside_the_app(&address(link)), "{link}");
+        }
     }
 
     #[test]
