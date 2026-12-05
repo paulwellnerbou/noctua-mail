@@ -86,7 +86,7 @@ export default function ComposeModal({ open }: ComposeModalProps) {
     <div
       className="modal-backdrop"
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
+        if (event.target === event.currentTarget && !handingOver) {
           if (detachedWindow) {
             setComposeView("inline");
             return;

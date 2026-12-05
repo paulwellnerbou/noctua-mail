@@ -649,14 +649,16 @@ export default function MailClient({
     hasUnsavedChanges: false,
     draftSaving: false,
     sendingMail: false,
-    discardingDraft: false
+    discardingDraft: false,
+    handingOver: false
   });
   const {
     composeOpen,
     composeView,
     composeMode,
     composeDraftId,
-    composeReplyMessage
+    composeReplyMessage,
+    handingOver: composeHandingOver
   } = composeMirror;
   // Separate mirror so the draft-save relative-time interval can still drive
   // MailClient re-renders while a saved draft exists.
@@ -3829,7 +3831,9 @@ export default function MailClient({
       const isTodoKey = key === "t" && !event.metaKey && !event.ctrlKey && !event.altKey;
       const isActionShortcut = isMarkReadKey || isMarkUnreadKey || isFlagKey || isTodoKey;
       if (!isDeleteKey && !isActionShortcut && !isSelectAllKey) return;
-      if (isTypingTarget(event.target)) return;
+      // A composer that is handed over has lost the focus, and the keys
+      // typed meanwhile were meant for it.
+      if (composeHandingOver || isTypingTarget(event.target)) return;
       if (isSelectAllKey) {
         if (!isMessageListShortcutTarget(event.target)) return;
         event.preventDefault();
@@ -3900,6 +3904,7 @@ export default function MailClient({
   }, [
     activeMessageId,
     collapsedThreads,
+    composeHandingOver,
     handleDeleteMessage,
     handleDeleteMessagesByIds,
     resolveMessagesByIds,

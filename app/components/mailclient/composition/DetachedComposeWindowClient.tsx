@@ -88,7 +88,8 @@ export default function DetachedComposeWindowClient({
     hasUnsavedChanges: false,
     draftSaving: false,
     sendingMail: false,
-    discardingDraft: false
+    discardingDraft: false,
+    handingOver: false
   });
   const composeMirrorRef = useRef(composeMirror);
   const [darkMode] = useState(

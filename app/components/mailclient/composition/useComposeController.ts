@@ -106,6 +106,8 @@ export function useComposeController({
       compose.setComposeEditorReset((prev) => prev + 1);
     }
     composeDirtyRef.current = true;
+    // The other formats are made from this one on a tab switch.
+    composeLastEditedRef.current = compose.composeTab;
     composeSignatureRef.current = signature
       ? { id: signature.id, text: next.text, html: next.html }
       : null;

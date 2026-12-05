@@ -1131,9 +1131,14 @@ const ComposeEditor = forwardRef<ComposeEditorHandle, ComposeEditorProps>(functi
             editorState.read(() => {
               const html = cleanLexicalHtml($generateHtmlFromNodes(editor, null));
               const text = $getRoot().getTextContent();
-              // An edit reported together with a load is still an edit.
-              const editWaiting = changeFrameRef.current !== null && Boolean(pendingChangeRef.current?.byUser);
-              pendingChangeRef.current = { html, text, byUser: editWaiting || !tags.has(LOADED_CONTENT_TAG) };
+              // What is reported in one frame is the user's unless a load
+              // put it there: an update that follows a load in that frame
+              // without changing the content only moved the cursor.
+              const waiting = changeFrameRef.current !== null ? pendingChangeRef.current : null;
+              const byUser =
+                !tags.has(LOADED_CONTENT_TAG) &&
+                (!waiting || waiting.byUser || html !== waiting.html || text !== waiting.text);
+              pendingChangeRef.current = { html, text, byUser };
               if (changeFrameRef.current !== null) return;
               changeFrameRef.current = window.requestAnimationFrame(() => {
                 changeFrameRef.current = null;

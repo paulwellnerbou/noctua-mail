@@ -55,4 +55,29 @@ describe("ComposeEditor changes", () => {
 
     expect(changes.filter((change) => change.byUser)).toEqual([]);
   });
+
+  it("does not take a cursor that moves right after a load for an edit", async () => {
+    const changes: Array<{ text: string; byUser: boolean }> = [];
+    const editor = (html: string, resetKey: number) => (
+      <ComposeEditor
+        initialHtml={html}
+        resetKey={resetKey}
+        onChange={(_html, text, byUser) => changes.push({ text, byUser })}
+      />
+    );
+    const { rerender, container } = render(editor("<p>First mail</p>", 1));
+    await waitFor(() => expect(changes.map((change) => change.text)).toContain("First mail"));
+
+    rerender(editor("<p>Second mail</p>", 2));
+    // The load is in the editor after a microtask, its report waits for the
+    // next frame.
+    await Promise.resolve();
+    const root = container.querySelector("[contenteditable]")!;
+    const text = document.createTreeWalker(root, NodeFilter.SHOW_TEXT).nextNode()!;
+    window.getSelection()!.setBaseAndExtent(text, 2, text, 2);
+    document.dispatchEvent(new Event("selectionchange"));
+    await waitFor(() => expect(changes.map((change) => change.text)).toContain("Second mail"));
+
+    expect(changes.filter((change) => change.byUser)).toEqual([]);
+  });
 });

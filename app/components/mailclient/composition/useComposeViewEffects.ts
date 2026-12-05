@@ -30,6 +30,10 @@ type UseComposeViewEffectsParams = {
   setComposeResizing: React.Dispatch<React.SetStateAction<boolean>>;
 };
 
+export function focusFirstComposeField(composer: HTMLElement | null) {
+  composer?.querySelector<HTMLInputElement>("input")?.focus();
+}
+
 export function useComposeViewEffects({
   showComposeInline,
   composeReplyMessageId,
@@ -82,9 +86,7 @@ export function useComposeViewEffects({
   useEffect(() => {
     if (!composeOpen) return;
     const timer = window.setTimeout(() => {
-      const root = composeView === "modal" ? composeModalRef.current : composeCardRef.current;
-      const firstField = root?.querySelector<HTMLInputElement>("input");
-      firstField?.focus();
+      focusFirstComposeField(composeView === "modal" ? composeModalRef.current : composeCardRef.current);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [composeCardRef, composeMode, composeModalRef, composeOpen, composeView]);
