@@ -69,7 +69,6 @@ struct Download {
     window: String,
     /// Origin of that page, as `Origin::ascii_serialization` writes it.
     origin: String,
-    url: String,
     path: PathBuf,
 }
 
@@ -79,7 +78,9 @@ struct Download {
 #[derive(Default)]
 struct Downloads {
     last_id: u32,
-    running: Vec<Download>,
+    /// Each with the URL the webview reports its end by. A `data:` URL holds
+    /// the whole file, so it is kept no longer than the download runs.
+    running: Vec<(String, Download)>,
     /// Saved downloads, oldest first, for `reveal_download`.
     saved: VecDeque<Download>,
 }
@@ -87,13 +88,13 @@ struct Downloads {
 impl Downloads {
     fn start(&mut self, window: &str, origin: String, url: &Url, path: PathBuf) {
         self.last_id += 1;
-        self.running.push(Download {
+        let download = Download {
             id: self.last_id,
             window: window.to_owned(),
             origin,
-            url: url.to_string(),
             path,
-        });
+        };
+        self.running.push((url.to_string(), download));
     }
 
     /// Ends the oldest running download of `url` in `window` and returns it.
@@ -106,12 +107,11 @@ impl Downloads {
         saved_to: Option<PathBuf>,
         success: bool,
     ) -> Option<Download> {
-        let url = url.as_str();
         let index = self
             .running
             .iter()
-            .position(|download| download.window == window && download.url == url)?;
-        let mut download = self.running.remove(index);
+            .position(|(started, download)| download.window == window && started == url.as_str())?;
+        let (_, mut download) = self.running.remove(index);
         if let Some(path) = saved_to {
             download.path = path;
         }
@@ -122,6 +122,11 @@ impl Downloads {
             self.saved.push_back(download.clone());
         }
         Some(download)
+    }
+
+    /// A closed window gets no report, and the webview may never send one.
+    fn forget_window(&mut self, window: &str) {
+        self.running.retain(|(_, download)| download.window != window);
     }
 
     /// The saved download `id`, for a page of the server that started it.
@@ -504,10 +509,12 @@ fn resolve_webview_url(url: &str, base: Option<&Url>) -> Result<tauri::WebviewUr
     }
 }
 
-/// Opens a new detached WebView window (used instead of window.open which is
-/// blocked in the Tauri WebView). Accepts app-relative paths (e.g.
-/// "/message/window?messageId=...") or fully-qualified http(s) URLs.
-#[tauri::command]
+/// Opens a new detached WebView window (used instead of window.open, which
+/// `on_new_window` answers by opening the link outside the app). Accepts
+/// app-relative paths (e.g. "/message/window?messageId=...") or
+/// fully-qualified http(s) URLs.
+// Not on the main thread: building a window there deadlocks on Windows.
+#[tauri::command(async)]
 fn open_detached_window(
     app: AppHandle,
     label: String,
@@ -687,7 +694,8 @@ fn tell_page_of_download(webview: &Webview, download: &Download, success: bool) 
 
 /// Shows a saved download in the file manager. The page names it by the id
 /// the shell gave it, so it can show nothing but its own downloads.
-#[tauri::command]
+// Not on the main thread: on Linux this waits for the file manager to answer.
+#[tauri::command(async)]
 fn reveal_download(app: AppHandle, window: WebviewWindow, id: u32) -> Result<(), String> {
     let page = window.url().map_err(|error| error.to_string())?;
     let path = {
@@ -824,6 +832,12 @@ fn main() {
                 .ok_or("tauri.conf.json defines no main window")?;
             watch_pages(WebviewWindowBuilder::from_config(app.handle(), main)?).build()?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                let state = window.state::<ShellState>();
+                state.downloads.lock().unwrap().forget_window(window.label());
+            }
         })
         .run(tauri::generate_context!())
         .expect("error while running Noctua Mail");
@@ -1050,6 +1064,23 @@ mod tests {
         assert_eq!(finished(&mut downloads, "main", &report), Some("/downloads/report (2).pdf".into()));
         assert_eq!(finished(&mut downloads, "main", &report), None);
         assert_eq!(finished(&mut downloads, "noctua-popup-1", &photo), None);
+    }
+
+    #[test]
+    fn a_closed_window_takes_its_running_downloads_with_it() {
+        let origin = "https://mail.example.com".to_string();
+        let url = address("https://mail.example.com/api/attachments/1");
+        let mut downloads = Downloads::default();
+        downloads.start("main", origin.clone(), &url, "/downloads/report.pdf".into());
+        downloads.start("noctua-popup-1", origin, &url, "/downloads/report (1).pdf".into());
+        let saved = downloads.finish("noctua-popup-1", &url, None, true).unwrap().id;
+        downloads.start("noctua-popup-1", "https://mail.example.com".into(), &url, "/downloads/report (2).pdf".into());
+
+        downloads.forget_window("noctua-popup-1");
+
+        assert_eq!(downloads.finish("noctua-popup-1", &url, None, true), None);
+        assert!(downloads.saved(saved, &url).is_some());
+        assert!(downloads.finish("main", &url, None, true).is_some());
     }
 
     #[test]

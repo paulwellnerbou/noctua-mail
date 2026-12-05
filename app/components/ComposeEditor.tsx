@@ -739,6 +739,23 @@ function ComposeEditable({
   );
 }
 
+// Loaded and pasted HTML often asks for a new window on its links. The desktop
+// shell opens every clicked link that does, also one whose text is being
+// edited, and an outgoing mail has no use for the attribute.
+function EditableLinksPlugin() {
+  const [editor] = useLexicalComposerContext();
+
+  useEffect(
+    () =>
+      editor.registerNodeTransform(LinkNode, (link) => {
+        if (link.getTarget() !== null) link.setTarget(null);
+      }),
+    [editor]
+  );
+
+  return null;
+}
+
 // Parses an HTML string and appends the resulting editable Lexical nodes to the
 // root. Returns the number of nodes appended so callers can fall back to an
 // empty paragraph when nothing was importable.
@@ -1097,6 +1114,7 @@ const ComposeEditor = forwardRef<ComposeEditorHandle, ComposeEditorProps>(functi
         <HistoryPlugin />
         <ListPlugin />
         <LinkPlugin />
+        <EditableLinksPlugin />
         <AutoLinkPlugin matchers={composeAutoLinkMatchers} />
         <TablePlugin hasHorizontalScroll />
         <MarkdownShortcutPlugin transformers={TRANSFORMERS} />

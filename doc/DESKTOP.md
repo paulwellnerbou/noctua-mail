@@ -35,6 +35,8 @@ The mail app opens a link in a new window (`target="_blank"` or `window.open`), 
 
 Two things do this. A click on a link in the page itself is taken by a script that the shell plugin puts into every page; it asks the shell to open the link, and the mail pages are granted `shell:allow-open` for that. A link in an HTML mail, which is shown in a frame that this script does not reach, and `window.open` ask the webview for a new window, which the shell answers by opening the link (`on_new_window`).
 
+That script opens any clicked link that asks for a new window, also one in editable text. The compose editor therefore drops `target` from the links of HTML it loads (`EditableLinksPlugin`), so that a click into a link's text only places the cursor.
+
 The main window is built in `setup`, not from `tauri.conf.json` (`"create": false` there): only a window built in code can be given the download and link handlers (`watch_pages`).
 
 ## Prerequisites (one-time)

@@ -7,6 +7,7 @@ import {
   revealDesktopDownload,
   revealDownloadLabel
 } from "@/lib/ui/desktopDownloads";
+import { NOTICE_TIMEOUTS } from "./constants";
 import type { NoticeInput } from "./types";
 
 type PushNotice = (notice: NoticeInput) => void;
@@ -27,6 +28,9 @@ export function buildDownloadNotice(download: DesktopDownload, pushNotice: PushN
     type: "success",
     title: "Download finished",
     description: download.fileName,
+    // Said outright: the compose window keeps a notice without a duration
+    // until it is dismissed.
+    durationMs: NOTICE_TIMEOUTS.success,
     actionLabel: revealDownloadLabel(),
     onAction: async () => {
       try {

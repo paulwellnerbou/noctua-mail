@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { revealDownloadLabel } from "@/lib/ui/desktopDownloads";
 import { closeShellPage, openShellPage } from "@/lib/ui/testDesktopShellPage";
+import { NOTICE_TIMEOUTS } from "./constants";
 import type { NoticeInput } from "./types";
 import { buildDownloadNotice } from "./useDesktopDownloadNotices";
 
@@ -24,6 +25,7 @@ describe("buildDownloadNotice", () => {
       type: "success",
       title: "Download finished",
       description: "report.pdf",
+      durationMs: NOTICE_TIMEOUTS.success,
       actionLabel: revealDownloadLabel()
     });
     await notice.onAction?.();
