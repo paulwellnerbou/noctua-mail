@@ -315,6 +315,9 @@ function ComposeOrchestratorImpl(
   ref: React.ForwardedRef<ComposeOrchestratorHandle>
 ) {
   const compose = useComposeState();
+  // The inline card stays in this component's render tree so state updates
+  // propagate via context; its DOM is portalled into a caller-supplied slot.
+  const [inlineSlotEl, setInlineSlotEl] = useState<HTMLDivElement | null>(null);
   const [detachingCompose, setDetachingCompose] = useState(false);
   const detachingComposeRef = useRef(false);
   const closingDetachedComposeRef = useRef(false);
@@ -322,8 +325,9 @@ function ComposeOrchestratorImpl(
   // The save of the open mail for a mail that takes its place, while it runs.
   const openMailSaveRef = useRef<Promise<boolean> | null>(null);
   // Mails on their way to take the place of the open one, from the save of
-  // that one until they are loaded. Meanwhile it takes no input and is not
-  // sent, discarded or moved to its own window.
+  // that one until they are loaded or another mail is loaded in their place.
+  // Meanwhile it takes no input and is not sent, discarded or moved to its
+  // own window.
   const replacementsRef = useRef(0);
   const [replacingOpenMail, setReplacingOpenMail] = useState(false);
   // The send has not closed its mail yet. What it does after that takes
@@ -331,7 +335,11 @@ function ComposeOrchestratorImpl(
   const sendHoldsOpenMailRef = useRef(false);
   // `inert` takes the focus out of the composer for a hand-over.
   const focusBeforeHandOverRef = useRef<HTMLElement | null>(null);
-  const composeInitRef = useRef<{ token: number; key: string | null }>({ token: 0, key: null });
+  const composeInitRef = useRef<{
+    token: number;
+    key: string | null;
+    releaseOpenMail: (() => void) | null;
+  }>({ token: 0, key: null, releaseOpenMail: null });
   const {
     composeOpen,
     setComposeOpen,
@@ -712,16 +720,19 @@ function ComposeOrchestratorImpl(
   // The focus returns to where it was, or to the first field of the mail that
   // took the place of the one it was in: each mail gets fields of its own.
   useEffect(() => {
-    if (handingOver) return;
+    if (handingOver || !focusBeforeHandOverRef.current) return;
+    const composer = composeView === "modal" ? composeModalRef.current : composeCardRef.current;
+    // The thread view gets its slot only after a mail is opened in it.
+    if (composeOpen && composeView === "inline" && !composer) return;
     const focused = focusBeforeHandOverRef.current;
     focusBeforeHandOverRef.current = null;
-    if (!focused || !composeOpen || document.activeElement !== document.body) return;
+    if (!composeOpen || document.activeElement !== document.body) return;
     if (focused.isConnected) {
       focused.focus();
       return;
     }
-    focusFirstComposeField(composeView === "modal" ? composeModalRef.current : composeCardRef.current);
-  }, [composeCardRef, composeModalRef, composeOpen, composeView, handingOver]);
+    focusFirstComposeField(composer);
+  }, [composeCardRef, composeModalRef, composeOpen, composeView, handingOver, inlineSlotEl]);
 
   const handleDiscardDraftWithCancel = useCallback(async () => {
     if (discardingDraftRequestRef.current || sendingMailRef.current || replacementsRef.current > 0) return;
@@ -1122,16 +1133,20 @@ function ComposeOrchestratorImpl(
     mode: ComposeMode,
     message?: Message,
     asNew = false,
-    prefill?: ComposeOpenPrefill
+    prefill?: ComposeOpenPrefill,
+    releaseOpenMail: (() => void) | null = null
   ) => {
     // Opening a forward or draft awaits network fetches. Impatient repeat
     // clicks must not each open their own compose session (every one would
     // auto-save its own draft), and a different open must supersede this one.
     const initKey = `${mode}:${message?.id ?? ""}:${asNew ? "new" : ""}`;
     if (message && composeInitRef.current.key === initKey) return;
-    const initToken = composeInitRef.current.token + 1;
-    composeInitRef.current = { token: initToken, key: message ? initKey : null };
+    const superseded = composeInitRef.current;
+    const initToken = superseded.token + 1;
+    composeInitRef.current = { token: initToken, key: message ? initKey : null, releaseOpenMail };
     const isStale = () => composeInitRef.current.token !== initToken;
+    // A superseded open loads on but opens nothing.
+    superseded.releaseOpenMail?.();
 
     abortComposeAttachmentLoads();
     resetComposeTranslation();
@@ -1223,7 +1238,10 @@ function ComposeOrchestratorImpl(
     if (replacementsRef.current === 0) rememberComposerFocus();
     replacementsRef.current += 1;
     setReplacingOpenMail(true);
+    let held = true;
     return () => {
+      if (!held) return;
+      held = false;
       replacementsRef.current -= 1;
       if (replacementsRef.current === 0) setReplacingOpenMail(false);
     };
@@ -1291,7 +1309,7 @@ function ComposeOrchestratorImpl(
         releaseOpenMail = holdOpenMail();
       }
       if (!(await saveOpenMail())) return;
-      await initializeCompose(mode, message, asNew, prefill);
+      await initializeCompose(mode, message, asNew, prefill, releaseOpenMail);
     } catch (error) {
       console.error("[noctua] failed to open composer:", error);
       reportError(
@@ -1572,10 +1590,6 @@ function ComposeOrchestratorImpl(
   // Inline card variant uses `jumpToMessage` (no view switch) while the modal
   // variant docks back into the thread view after jumping.
   const inlineContextValue: ComposeContextValue = { ...contextValue, jumpToMessage };
-
-  // The inline card stays in this component's render tree so state updates
-  // propagate via context; its DOM is portalled into a caller-supplied slot.
-  const [inlineSlotEl, setInlineSlotEl] = useState<HTMLDivElement | null>(null);
 
   useImperativeHandle(
     ref,

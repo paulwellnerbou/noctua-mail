@@ -302,6 +302,7 @@ export default function ComposeMessageField({
         composeHtml
       });
       if (nextMd !== null) setComposeMarkdown(nextMd);
+      if (lastEdited === "text") setComposeBody(currentBody);
       setComposeTab("markdown");
     }
   };

@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import type React from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { Attachment, Message, RecipientSuggestion } from "@/lib/data";
 import type {
@@ -14,6 +15,18 @@ import type {
   DraftSavePayload,
   PendingImageDrop
 } from "./composeTypes";
+
+/**
+ * The text and markdown states follow what is typed only after a pause.
+ * Drops an update that still waits for one.
+ */
+export function cancelPendingBodyUpdate(
+  timerRef: React.MutableRefObject<NodeJS.Timeout | null>
+) {
+  if (!timerRef.current) return;
+  clearTimeout(timerRef.current);
+  timerRef.current = null;
+}
 
 export function useComposeState() {
   const [composeOpen, setComposeOpen] = useState(false);

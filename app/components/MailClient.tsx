@@ -3831,9 +3831,9 @@ export default function MailClient({
       const isTodoKey = key === "t" && !event.metaKey && !event.ctrlKey && !event.altKey;
       const isActionShortcut = isMarkReadKey || isMarkUnreadKey || isFlagKey || isTodoKey;
       if (!isDeleteKey && !isActionShortcut && !isSelectAllKey) return;
-      // A composer that is handed over has lost the focus, and the keys
-      // typed meanwhile were meant for it.
-      if (composeHandingOver || isTypingTarget(event.target)) return;
+      // The modal composer covers the mails, and a composer that is handed
+      // over has lost the focus: the keys typed meanwhile are meant for it.
+      if (showComposeModal || composeHandingOver || isTypingTarget(event.target)) return;
       if (isSelectAllKey) {
         if (!isMessageListShortcutTarget(event.target)) return;
         event.preventDefault();
@@ -3909,6 +3909,7 @@ export default function MailClient({
     handleDeleteMessagesByIds,
     resolveMessagesByIds,
     selectionStore,
+    showComposeModal,
     supportsThreads,
     threadScopeMessages,
     visibleMessages
