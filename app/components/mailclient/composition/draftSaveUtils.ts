@@ -34,6 +34,22 @@ function buildAttachmentHash(attachments: Attachment[]): string {
     .join("|");
 }
 
+/** How long a mail that is handed over waits for its save. */
+export const HANDOFF_SAVE_LIMIT_MS = 30_000;
+
+/** False when `work` is still running after `limitMs`; it runs on then. */
+export async function settlesWithin(work: Promise<unknown>, limitMs: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), limitMs);
+  });
+  try {
+    return await Promise.race([work.then(() => true as const), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function computeDraftHash(input: DraftHashInput): string {
   return JSON.stringify({
     to: input.to,

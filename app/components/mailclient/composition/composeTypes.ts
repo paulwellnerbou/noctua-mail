@@ -55,7 +55,6 @@ export type ComposeSelectionState = {
 export type ComposeSignatureState = {
   id: string;
   text: string;
-  html: string;
 };
 
 export type DraftSavePayload = {

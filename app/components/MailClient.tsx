@@ -70,6 +70,7 @@ import {
 } from "./mailclient/messagelist/listDebug";
 import { getCollapsedRootThreadMessageIds } from "./mailclient/messagelist/listInteractions";
 import { selectAllVisibleMessages } from "./mailclient/messagelist/listSelection";
+import { keyIsForMailList } from "./mailclient/messagelist/listShortcuts";
 import { useMessageListHelpers } from "./mailclient/messagelist/useMessageListHelpers";
 import { useMessageListSelectionController } from "./mailclient/messagelist/useMessageListSelectionController";
 import {
@@ -3751,11 +3752,6 @@ export default function MailClient({
   const folderSpecialIconFn = (folder: Folder) => folderSpecialIcon(folder);
 
   useEffect(() => {
-    const isTypingTarget = (target: EventTarget | null) => {
-      if (!(target instanceof HTMLElement)) return false;
-      if (target.isContentEditable) return true;
-      return Boolean(target.closest("input, textarea, select"));
-    };
     const isMessageListShortcutTarget = (target: EventTarget | null) =>
       target instanceof HTMLElement &&
       Boolean(target.closest('[data-message-list-row="true"]'));
@@ -3831,9 +3827,13 @@ export default function MailClient({
       const isTodoKey = key === "t" && !event.metaKey && !event.ctrlKey && !event.altKey;
       const isActionShortcut = isMarkReadKey || isMarkUnreadKey || isFlagKey || isTodoKey;
       if (!isDeleteKey && !isActionShortcut && !isSelectAllKey) return;
-      // The modal composer covers the mails, and a composer that is handed
-      // over has lost the focus: the keys typed meanwhile are meant for it.
-      if (showComposeModal || composeHandingOver || isTypingTarget(event.target)) return;
+      if (
+        !keyIsForMailList({
+          target: event.target,
+          composerCoversMails: showComposeModal,
+          composerHandingOver: composeHandingOver
+        })
+      ) return;
       if (isSelectAllKey) {
         if (!isMessageListShortcutTarget(event.target)) return;
         event.preventDefault();

@@ -8,7 +8,12 @@ import {
 import type { Message } from "@/lib/data";
 import type { ComposePayload } from "./composeContentBuilder";
 import { registerRecentLocalDraftSave } from "../recentLocalDraftSaves";
-import { buildDraftSavePayload, getDraftChangeState } from "./draftSaveUtils";
+import {
+  HANDOFF_SAVE_LIMIT_MS,
+  buildDraftSavePayload,
+  getDraftChangeState,
+  settlesWithin
+} from "./draftSaveUtils";
 import type {
   ComposeReplyHeaders,
   ComposeSelectionState,
@@ -80,6 +85,8 @@ export type UseDraftManagerParams = {
 
   // Content builder
   buildComposePayload: (options?: { preferText?: boolean }) => ComposePayload;
+
+  handoffSaveLimitMs?: number;
 };
 
 export function useDraftManager(params: UseDraftManagerParams) {
@@ -128,7 +135,8 @@ export function useDraftManager(params: UseDraftManagerParams) {
     apiFetch,
     reportError,
     readErrorMessage,
-    buildComposePayload
+    buildComposePayload,
+    handoffSaveLimitMs = HANDOFF_SAVE_LIMIT_MS
   } = params;
   const activeAccountIdRef = useRef(activeAccountId);
   const accountScopeVersionRef = useRef(0);
@@ -393,14 +401,17 @@ export function useDraftManager(params: UseDraftManagerParams) {
       );
       saveDraft(payload, changeState.hash);
     }
-    await flushPendingDraftSaves();
+    // The composer takes no input while it waits here, and a save request
+    // that gets no answer would hold it for good.
+    const settled = await settlesWithin(flushPendingDraftSaves(), handoffSaveLimitMs);
     return {
       draftId: composeDraftIdRef.current,
       hasContent: changeState.hasContent,
       saved:
-        (!changeState.hasContent && !composeDraftIdRef.current) ||
-        !changeState.hasUnsavedChanges ||
-        lastDraftHashRef.current === changeState.hash
+        settled &&
+        ((!changeState.hasContent && !composeDraftIdRef.current) ||
+          !changeState.hasUnsavedChanges ||
+          lastDraftHashRef.current === changeState.hash)
     };
   };
 

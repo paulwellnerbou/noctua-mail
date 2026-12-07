@@ -28,6 +28,7 @@ import composeStyles from "./Compose.module.css";
 import styles from "./ComposeMessageField.module.css";
 import ComposeInviteSection from "./ComposeInviteSection";
 import ComposeImageDropMenu from "./ComposeImageDropMenu";
+import { currentComposeBody } from "./useComposeState";
 
 // @lexical/* (~5 MB of packages) only mounts when the user switches to the
 // HTML compose tab — keep it out of the initial MailClient chunk.
@@ -256,7 +257,7 @@ export default function ComposeMessageField({
 
     if (nextTab === "html") {
       composeEditorInitRef.current = false;
-      const currentBody = composeTextRef.current?.value || composeBody;
+      const currentBody = currentComposeBody(composeTextRef, composeBody);
       const result = computeHtmlOnSwitchToHtml(
         { lastEdited, composeBody: currentBody, composeMarkdown: currentMarkdown },
         { stripHtml }
@@ -274,7 +275,7 @@ export default function ComposeMessageField({
     }
 
     if (nextTab === "text") {
-      const currentBody = composeTextRef.current?.value || composeBody;
+      const currentBody = currentComposeBody(composeTextRef, composeBody);
       const nextText = computeBodyOnSwitchToText(
         {
           lastEdited,
@@ -295,7 +296,7 @@ export default function ComposeMessageField({
     }
 
     if (nextTab === "markdown") {
-      const currentBody = composeTextRef.current?.value || composeBody;
+      const currentBody = currentComposeBody(composeTextRef, composeBody);
       const nextMd = computeMarkdownOnSwitchToMarkdown({
         lastEdited,
         composeBody: currentBody,

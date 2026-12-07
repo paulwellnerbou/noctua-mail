@@ -26,6 +26,7 @@ type RenderComposeOptions = {
   detachedWindow?: boolean;
   showComposeInline?: boolean;
   showComposeModal?: boolean;
+  handoffSaveLimitMs?: number;
 };
 
 function deferred<T>() {
@@ -53,6 +54,24 @@ function jsonResponse(body: unknown) {
     status: 200,
     headers: { "Content-Type": "application/json" }
   });
+}
+
+function draftMessage(overrides: Partial<Message> = {}) {
+  return {
+    id: "draft-open",
+    accountId: "acc-test",
+    folderId: "folder-drafts",
+    draft: true,
+    subject: "Draft",
+    from: "me@example.test",
+    to: "recipient@example.test",
+    preview: "Text",
+    date: "2026-08-14T10:00:00.000Z",
+    dateValue: 1,
+    body: "Text",
+    xComposeFormat: "text",
+    ...overrides
+  } as Message;
 }
 
 /**
@@ -138,7 +157,8 @@ function renderCompose(options: RenderComposeOptions = {}) {
     showComposeInline: options.showComposeInline ?? false,
     showComposeModal: options.showComposeModal ?? true,
     showComposeMinimized: false,
-    detachedWindow: options.detachedWindow ?? false
+    detachedWindow: options.detachedWindow ?? false,
+    handoffSaveLimitMs: options.handoffSaveLimitMs
   } as unknown as React.ComponentProps<typeof ComposeOrchestrator>;
 
   const view = render(
@@ -169,7 +189,8 @@ function renderCompose(options: RenderComposeOptions = {}) {
 
 /**
  * Shows the composer where MailClient does: the slot of the thread view exists
- * only while the composer is shown in it.
+ * only while the composer is shown in it, and appears after the composer has
+ * looked for a field to focus in the mail it opened.
  */
 function ComposeHost({
   handleRef,
@@ -182,15 +203,25 @@ function ComposeHost({
     view: ComposeMirror["composeView"] | null;
     inlineCard: React.ReactNode;
   }>({ view: null, inlineCard: null });
+  const pendingRef = React.useRef(new Set<number>());
   const showMirror = React.useCallback(
     (mirror: ComposeMirror) => {
-      setShown({
+      const next = {
         view: mirror.composeOpen ? mirror.composeView : null,
         inlineCard: handleRef.current?.renderInlineCard() ?? null
-      });
+      };
+      const timer = window.setTimeout(() => {
+        pendingRef.current.delete(timer);
+        setShown(next);
+      }, 20);
+      pendingRef.current.add(timer);
     },
     [handleRef]
   );
+  React.useEffect(() => {
+    const pending = pendingRef.current;
+    return () => pending.forEach((timer) => window.clearTimeout(timer));
+  }, []);
   return (
     <Theme>
       <ComposeOrchestrator
@@ -370,17 +401,15 @@ describe("detached compose semantics", () => {
       dateValue: 1,
       body: "Original body"
     } as Message;
-    const draft = {
+    const draft = draftMessage({
       ...source,
       id: "draft-forward-1",
       folderId: "folder-drafts",
-      draft: true,
       to: "recipient@example.test",
       subject: "Fwd: Original",
       body: "Forwarded note",
-      xComposeFormat: "text",
       xForwardedMessageId: source.messageId
-    } as Message;
+    });
 
     await act(async () => {
       await handleRef.current?.openDetachedCompose(draft, {
@@ -767,6 +796,41 @@ describe("starting a mail while another is being written", () => {
     cleanup();
   }, 20000);
 
+  it("takes input again when its save gets no answer", async () => {
+    const errors: string[] = [];
+    // Draft saves are held until the gate opens.
+    const rendered = renderCompose({
+      handoffSaveLimitMs: 50,
+      reportError: (message) => errors.push(message)
+    });
+    const takesNoInput = () => Boolean(subjectField(rendered.view)?.closest("[inert]"));
+    await writeMail(rendered, "First mail");
+
+    await act(async () => {
+      void rendered.handleRef.current?.openCompose("new", undefined, false, { subject: "Second mail" });
+    });
+    await waitFor(() => expect(rendered.countDraftSaves()).toBe(1));
+    expect(takesNoInput()).toBe(true);
+
+    await waitFor(() =>
+      expect(errors).toEqual(["The mail you are writing could not be saved, so it stays open."])
+    );
+    expect(subjectField(rendered.view)?.value).toBe("First mail");
+    expect(takesNoInput()).toBe(false);
+
+    // The save is answered after all, and the next try opens the mail.
+    await act(async () => {
+      rendered.draftSaveGate.resolve();
+    });
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("new", undefined, false, { subject: "Second mail" });
+    });
+    expect(subjectField(rendered.view)?.value).toBe("Second mail");
+    expect(errors).toHaveLength(1);
+
+    cleanup();
+  }, 20000);
+
   it("is not closed by a click beside it while it is saved", async () => {
     const mirrors: ComposeMirror[] = [];
     // Draft saves are held until the gate opens.
@@ -975,20 +1039,7 @@ describe("starting a mail while another is being written", () => {
     const rendered = renderCompose({ holdDraftSaves: false });
     const root = rendered.view.baseElement;
     const textBody = () => root.querySelector<HTMLTextAreaElement>("#compose-text-body");
-    const emptyDraft = {
-      id: "draft-empty",
-      accountId: "acc-test",
-      folderId: "folder-drafts",
-      draft: true,
-      subject: "Empty",
-      from: "me@example.test",
-      to: "recipient@example.test",
-      preview: "",
-      date: "2026-08-14T10:00:00.000Z",
-      dateValue: 1,
-      body: "",
-      xComposeFormat: "text"
-    } as Message;
+    const emptyDraft = draftMessage({ id: "draft-empty", subject: "Empty", preview: "", body: "" });
     await act(async () => {
       rendered.handleRef.current?.openCompose("new");
     });
@@ -1020,22 +1071,68 @@ describe("starting a mail while another is being written", () => {
     cleanup();
   }, 20000);
 
+  it("does not send text that was just deleted in the Text tab", async () => {
+    const rendered = renderCompose({ holdDraftSaves: false });
+    const root = rendered.view.baseElement;
+    const textBody = () => root.querySelector<HTMLTextAreaElement>("#compose-text-body");
+    await act(async () => {
+      rendered.handleRef.current?.openCompose("new", undefined, false, {
+        to: "someone@example.test",
+        subject: "First mail"
+      });
+    });
+    await act(async () => {
+      fireEvent.mouseDown(root.querySelector('[role="tab"][id$="-trigger-text"]')!, { button: 0 });
+    });
+    // The second change reaches the state only after a pause in typing.
+    await act(async () => {
+      fireEvent.change(textBody()!, { target: { value: "Not meant to be sent" } });
+      fireEvent.change(textBody()!, { target: { value: "" } });
+    });
+
+    await act(async () => {
+      fireEvent.click(rendered.sendButton()!);
+    });
+    await waitFor(() => expect(rendered.countSmtpSends()).toBe(1));
+    const sent = rendered.calls.find((call) => call.url.includes("/smtp/send"))?.body;
+    expect(JSON.stringify(sent)).not.toContain("Not meant");
+
+    cleanup();
+  }, 20000);
+
+  it("does not bring text back that was just deleted in the Text tab when the tab is left", async () => {
+    const rendered = renderCompose({ holdDraftSaves: false });
+    const root = rendered.view.baseElement;
+    const textBody = () => root.querySelector<HTMLTextAreaElement>("#compose-text-body");
+    const switchTab = async (tab: "html" | "text") => {
+      await act(async () => {
+        fireEvent.mouseDown(root.querySelector(`[role="tab"][id$="-trigger-${tab}"]`)!, { button: 0 });
+      });
+    };
+    await act(async () => {
+      rendered.handleRef.current?.openCompose("new");
+    });
+    await switchTab("text");
+    await act(async () => {
+      fireEvent.change(textBody()!, { target: { value: "Not meant to stay" } });
+      fireEvent.change(textBody()!, { target: { value: "" } });
+    });
+
+    await switchTab("html");
+    await waitFor(() => expect(root.querySelector('[contenteditable="true"]')).not.toBeNull());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(root.querySelector('[contenteditable="true"]')?.textContent).toBe("");
+    await switchTab("text");
+    expect(textBody()?.value).toBe("");
+
+    cleanup();
+  }, 20000);
+
   it("keeps the open draft as it is when it is opened for editing again", async () => {
     const rendered = renderCompose({ holdDraftSaves: false });
-    const draft = {
-      id: "draft-open",
-      accountId: "acc-test",
-      folderId: "folder-drafts",
-      draft: true,
-      subject: "Draft",
-      from: "me@example.test",
-      to: "recipient@example.test",
-      preview: "Text",
-      date: "2026-08-14T10:00:00.000Z",
-      dateValue: 1,
-      body: "Text",
-      xComposeFormat: "text"
-    } as Message;
+    const draft = draftMessage();
     await act(async () => {
       await rendered.handleRef.current?.openCompose("edit", draft);
     });
@@ -1058,7 +1155,10 @@ describe("a signature picked in one tab", () => {
   function renderWithSignature() {
     const rendered = renderCompose({
       holdDraftSaves: false,
-      accountSignatures: [{ id: "sig-work", name: "Work", body: "Kind regards" }]
+      accountSignatures: [
+        { id: "sig-work", name: "Work", body: "-- \nKind regards" },
+        { id: "sig-short", name: "Short", body: "Cheers" }
+      ]
     });
     const root = rendered.view.baseElement;
     const switchTab = async (tab: "html" | "text" | "markdown") => {
@@ -1066,20 +1166,26 @@ describe("a signature picked in one tab", () => {
         fireEvent.mouseDown(root.querySelector(`[role="tab"][id$="-trigger-${tab}"]`)!, { button: 0 });
       });
     };
-    const pickSignature = async () => {
+    const signatureItem = (name: string) =>
+      [...root.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+        (item) => (item.textContent ?? "").trim() === name
+      );
+    const pickSignature = async (name = "Work") => {
       await act(async () => {
         fireEvent.pointerDown(root.querySelector('button[title="Choose signature"]')!, {
           button: 0,
           pointerType: "mouse"
         });
       });
-      const signature = await rendered.view.findByText("Work");
+      await waitFor(() => expect(signatureItem(name)).toBeDefined());
       await act(async () => {
-        fireEvent.click(signature);
+        fireEvent.click(signatureItem(name)!);
       });
     };
     const textBody = () => root.querySelector<HTMLTextAreaElement>("#compose-text-body");
-    return { rendered, root, switchTab, pickSignature, textBody };
+    const editorText = () =>
+      root.querySelector<HTMLElement>('[contenteditable="true"]')?.textContent ?? "";
+    return { rendered, root, switchTab, pickSignature, textBody, editorText };
   }
 
   it("is in the text another tab makes from it", async () => {
@@ -1104,21 +1210,13 @@ describe("a signature picked in one tab", () => {
 
   it("leaves the HTML as it was written when it is picked in the Text tab", async () => {
     const { rendered, root, switchTab, pickSignature, textBody } = renderWithSignature();
-    const draft = {
+    const draft = draftMessage({
       id: "draft-html",
-      accountId: "acc-test",
-      folderId: "folder-drafts",
-      draft: true,
-      subject: "Draft",
-      from: "me@example.test",
-      to: "recipient@example.test",
       preview: "See the page",
-      date: "2026-08-14T10:00:00.000Z",
-      dateValue: 1,
       body: "See the page",
       htmlBody: '<p>See <a href="https://example.test/page">the page</a></p>',
       xComposeFormat: "html"
-    } as Message;
+    });
     const editor = () => root.querySelector<HTMLElement>('[contenteditable="true"]');
     const link = () => editor()?.querySelector("a")?.getAttribute("href") ?? null;
 
@@ -1153,12 +1251,12 @@ describe("a signature picked in one tab", () => {
     });
     await pickSignature();
 
-    await waitFor(() => expect(textBody()?.value).toBe("Hello there\n\nKind regards"));
+    await waitFor(() => expect(textBody()?.value).toBe("Hello there\n\n-- \nKind regards"));
     // Longer than that pause: the signature is still there.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 2500));
     });
-    expect(textBody()?.value).toBe("Hello there\n\nKind regards");
+    expect(textBody()?.value).toBe("Hello there\n\n-- \nKind regards");
 
     cleanup();
   }, 20000);
@@ -1178,7 +1276,56 @@ describe("a signature picked in one tab", () => {
     await pickSignature();
 
     await switchTab("text");
-    await waitFor(() => expect(textBody()?.value).toBe("Hello there\n\nKind regards"));
+    await waitFor(() => expect(textBody()?.value).toBe("Hello there\n\n-- \nKind regards"));
+
+    cleanup();
+  }, 20000);
+
+  it("takes the place of the one picked before it in the HTML tab", async () => {
+    const { rendered, pickSignature, editorText } = renderWithSignature();
+
+    await act(async () => {
+      rendered.handleRef.current?.openCompose("new");
+    });
+    await pickSignature("Work");
+    // The editor has made its own markup of the signature by now.
+    await waitFor(() => expect(editorText()).toContain("Kind regards"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+
+    await pickSignature("Short");
+    await waitFor(() => expect(editorText()).toContain("Cheers"));
+    expect(editorText()).not.toContain("Kind regards");
+
+    await pickSignature("No signature");
+    await waitFor(() => expect(editorText()).not.toContain("Cheers"));
+    expect(editorText().trim()).toBe("");
+
+    cleanup();
+  }, 20000);
+
+  it("takes the place of the one in the HTML when it is picked in the Text tab", async () => {
+    const { rendered, switchTab, pickSignature, textBody, editorText } = renderWithSignature();
+
+    await act(async () => {
+      rendered.handleRef.current?.openCompose("new");
+    });
+    await pickSignature("Work");
+    await waitFor(() => expect(editorText()).toContain("Kind regards"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+
+    await switchTab("text");
+    await waitFor(() => expect(textBody()?.value ?? "").toContain("Kind regards"));
+    await pickSignature("Short");
+    // The text made from the HTML has lost the space at the end of "-- ".
+    await waitFor(() => expect(textBody()?.value).toBe("Cheers"));
+
+    await switchTab("html");
+    await waitFor(() => expect(editorText()).toContain("Cheers"));
+    expect(editorText()).not.toContain("Kind regards");
 
     cleanup();
   }, 20000);

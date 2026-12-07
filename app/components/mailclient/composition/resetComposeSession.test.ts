@@ -188,7 +188,7 @@ describe("resetComposeSession", () => {
       composeDirtyRef: { current: true },
       composeEditorInitRef: { current: true },
       composeLastEditedRef: { current: "text" },
-      composeSignatureRef: { current: { id: "sig-1", text: "Sig", html: "<p>Sig</p>" } },
+      composeSignatureRef: { current: { id: "sig-1", text: "Sig" } },
       composeSelectionRef: { current: { start: 1, end: 2, value: "Body" } },
       composeDragDepthRef: { current: 2 },
       composeResizeRef: { current: { startX: 1, startY: 2, startWidth: 3, startHeight: 4 } }

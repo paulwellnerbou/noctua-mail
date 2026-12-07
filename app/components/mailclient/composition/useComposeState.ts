@@ -16,6 +16,15 @@ import type {
   PendingImageDrop
 } from "./composeTypes";
 
+/** The text of the Text tab, whose state follows what is typed only after a pause. */
+export function currentComposeBody(
+  composeTextRef: React.RefObject<HTMLTextAreaElement | null>,
+  composeBody: string
+) {
+  // An emptied field is empty, not unset.
+  return composeTextRef.current?.value ?? composeBody;
+}
+
 /**
  * The text and markdown states follow what is typed only after a pause.
  * Drops an update that still waits for one.

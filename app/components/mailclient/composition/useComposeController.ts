@@ -2,11 +2,20 @@ import type React from "react";
 import { useMemo } from "react";
 import type { Account, AccountDateFormat, Message } from "@/lib/data";
 import { formatAccountMediumDateTime } from "@/lib/dateFormatting";
-import { assembleQuotedHtml, escapeHtml } from "@/lib/html";
+import { assembleQuotedHtml } from "@/lib/html";
 import { buildComposePayload as buildComposePayloadFn } from "./composeContentBuilder";
 import { computeComposeInitState } from "./composeInitState";
+import {
+  getSignatureBlocks,
+  replaceHtmlSignature,
+  replaceTextSignature
+} from "./composeSignature";
 import type { ComposeMode, ComposeTab } from "./composeTypes";
-import { cancelPendingBodyUpdate, type ComposeState } from "./useComposeState";
+import {
+  cancelPendingBodyUpdate,
+  currentComposeBody,
+  type ComposeState
+} from "./useComposeState";
 
 type UseComposeControllerParams = {
   compose: ComposeState;
@@ -46,50 +55,25 @@ export function useComposeController({
     composeTextRef
   } = compose;
 
-  const getSignatureBlocks = (body: string) => {
-    const text = body.trim();
-    if (!text) return { text: "", html: "" };
-    return {
-      text,
-      html: `<p>${escapeHtml(text).replace(/\n/g, "<br>")}</p>`
-    };
-  };
-
   const applySignatureToCompose = (signature: { id: string; body: string } | null) => {
     const next = signature ? getSignatureBlocks(signature.body) : { text: "", html: "" };
-    const previous = composeSignatureRef.current;
-    const withTextSignature = (value: string) => {
-      let base = value;
-      if (previous?.text && base.trimEnd().endsWith(previous.text)) {
-        base = base.trimEnd().slice(0, -previous.text.length).trimEnd();
-      }
-      if (!next.text) return base;
-      const glue = base ? "\n\n" : "";
-      return `${base}${glue}${next.text}`;
-    };
-    const withHtmlSignature = (value: string) => {
-      let base = value;
-      if (previous?.html && base.trimEnd().endsWith(previous.html)) {
-        base = base.trimEnd().slice(0, -previous.html.length).trimEnd();
-      }
-      return `${base}${next.html}`;
-    };
+    const previousText = composeSignatureRef.current?.text ?? null;
+    const withTextSignature = (value: string) =>
+      replaceTextSignature(value, previousText, next.text);
     // What is typed in the Text and Markdown tabs is ahead of their states.
     cancelPendingBodyUpdate(composeBodyDebounceRef);
-    const body = composeTextRef.current?.value ?? compose.composeBody;
+    const body = currentComposeBody(composeTextRef, compose.composeBody);
     const markdown = withTextSignature(composeMarkdownRef.current);
     // Every format gets it: a tab switch keeps the format that was edited
     // last as it is and makes only the others from it.
     compose.setComposeBody(withTextSignature(body));
     composeMarkdownRef.current = markdown;
     compose.setComposeMarkdown(markdown);
-    compose.setComposeHtml(withHtmlSignature);
+    compose.setComposeHtml((value) => replaceHtmlSignature(value, previousText, next.html));
     compose.setComposeHtmlText(withTextSignature);
     compose.setComposeEditorReset((prev) => prev + 1);
     composeDirtyRef.current = true;
-    composeSignatureRef.current = signature
-      ? { id: signature.id, text: next.text, html: next.html }
-      : null;
+    composeSignatureRef.current = signature ? { id: signature.id, text: next.text } : null;
   };
 
   // Cache the assembled quoted HTML across calls — buildComposePayload runs on
@@ -105,7 +89,7 @@ export function useComposeController({
     return buildComposePayloadFn(
       {
         composeTab: compose.composeTab,
-        composeBody: composeTextRef.current?.value || compose.composeBody,
+        composeBody: currentComposeBody(composeTextRef, compose.composeBody),
         composeHtml: compose.composeHtml,
         composeMarkdown: composeMarkdownRef.current,
         composeQuotedHtml: compose.composeQuotedHtml,

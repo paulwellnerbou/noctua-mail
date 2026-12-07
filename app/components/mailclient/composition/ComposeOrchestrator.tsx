@@ -241,6 +241,9 @@ export type ComposeOrchestratorProps = {
     outcome: DetachedComposeOutcome,
     draftId: string | null
   ) => void;
+
+  /** How long a mail that is handed over waits for its save. */
+  handoffSaveLimitMs?: number;
 };
 
 /**
@@ -310,7 +313,8 @@ function ComposeOrchestratorImpl(
     onDraftSavedAtChange,
     onComposeMirrorChange,
     detachedWindow = false,
-    onDetachedComposeOutcome
+    onDetachedComposeOutcome,
+    handoffSaveLimitMs
   }: ComposeOrchestratorProps,
   ref: React.ForwardedRef<ComposeOrchestratorHandle>
 ) {
@@ -659,7 +663,8 @@ function ComposeOrchestratorImpl(
     apiFetch,
     reportError,
     readErrorMessage,
-    buildComposePayload
+    buildComposePayload,
+    handoffSaveLimitMs
   });
 
   useComposeDraftAutoSave({
@@ -722,7 +727,8 @@ function ComposeOrchestratorImpl(
   useEffect(() => {
     if (handingOver || !focusBeforeHandOverRef.current) return;
     const composer = composeView === "modal" ? composeModalRef.current : composeCardRef.current;
-    // The thread view gets its slot only after a mail is opened in it.
+    // The thread view gets its slot only after a mail is opened in it, and
+    // it always gets one (getInlineComposePlacement).
     if (composeOpen && composeView === "inline" && !composer) return;
     const focused = focusBeforeHandOverRef.current;
     focusBeforeHandOverRef.current = null;

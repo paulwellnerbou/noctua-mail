@@ -5,7 +5,8 @@ import {
   buildDraftSavePayload,
   computeDraftHash,
   getDraftChangeState,
-  hasDraftContent
+  hasDraftContent,
+  settlesWithin
 } from "./draftSaveUtils";
 
 const ATTACHMENTS: Attachment[] = [
@@ -222,5 +223,21 @@ describe("draftSaveUtils", () => {
       { preserveUndefinedHtml: true }
     );
     expect(payload.html).toBeUndefined();
+  });
+});
+
+describe("settlesWithin", () => {
+  it("is true for work that ends in time", async () => {
+    expect(await settlesWithin(Promise.resolve("done"), 1000)).toBe(true);
+  });
+
+  it("is false for work that is still running at the limit", async () => {
+    expect(await settlesWithin(new Promise(() => {}), 10)).toBe(false);
+  });
+
+  it("fails with the work", async () => {
+    await expect(settlesWithin(Promise.reject(new Error("no connection")), 1000)).rejects.toThrow(
+      "no connection"
+    );
   });
 });
