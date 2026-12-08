@@ -8,7 +8,6 @@ import { computeComposeInitState } from "./composeInitState";
 import {
   getSignatureBlocks,
   replaceHtmlSignature,
-  replaceMarkdownSignature,
   replaceTextSignature
 } from "./composeSignature";
 import { buildQuotedText } from "./composeTabSwitch";
@@ -69,7 +68,7 @@ export function useComposeController({
       next.text,
       quotedText
     );
-    const markdown = replaceMarkdownSignature(
+    const markdown = replaceTextSignature(
       composeMarkdownRef.current,
       previousText,
       next.text,

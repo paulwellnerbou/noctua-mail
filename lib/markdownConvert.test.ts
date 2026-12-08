@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { buildForwardMetaHtml } from "./html";
-import { htmlToMarkdown, markdownToHtml, textToMarkdown } from "./markdownConvert";
+import {
+  htmlToMarkdown,
+  markdownToHtml,
+  stripHtmlFromMarkdown,
+  textToMarkdown
+} from "./markdownConvert";
 
 describe("markdownToHtml", () => {
   it("converts basic markdown to HTML", () => {
@@ -205,6 +210,24 @@ describe("htmlToMarkdown", () => {
   it("converts links to markdown", () => {
     const result = htmlToMarkdown('<a href="https://example.com">Example</a>');
     expect(result).toContain("[Example](https://example.com)");
+  });
+});
+
+describe("stripHtmlFromMarkdown", () => {
+  it("removes the HTML and keeps the Markdown notation", () => {
+    expect(stripHtmlFromMarkdown('**Hello** <span class="a">world</span><br/>')).toBe(
+      "**Hello** world"
+    );
+    expect(stripHtmlFromMarkdown('one <div\nclass="a">two</div> <!-- a\nnote -->three')).toBe(
+      "one two three"
+    );
+  });
+
+  it("keeps an address or a link in angle brackets, and a comparison", () => {
+    const source =
+      "Write to Jane <jane@example.com> or see <https://example.com/page>.\n\n" +
+      "if a < b and c > d, or 1 <2 and 3> 2";
+    expect(stripHtmlFromMarkdown(source)).toBe(source);
   });
 });
 

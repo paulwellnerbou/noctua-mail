@@ -1,14 +1,29 @@
 import { describe, expect, it } from "bun:test";
+import { stripHtmlToText } from "@/lib/html";
 import { htmlToMarkdown } from "@/lib/markdownConvert";
 import {
   getSignatureBlocks,
   replaceHtmlSignature,
-  replaceMarkdownSignature,
   replaceTextSignature
 } from "./composeSignature";
+import { computeBodyOnSwitchToText, computeHtmlOnSwitchToHtml } from "./composeTabSwitch";
 
 const first = getSignatureBlocks("-- \nJane Doe\nTel:  +00 123 & more");
 const second = getSignatureBlocks("Cheers\nJane");
+// Markdown reads the address as a link and the asterisks as emphasis.
+const contact = getSignatureBlocks(
+  "-- \nJane Doe <jane_doe@example.com>\nhttps://example.com/a_b\n\n*Example* [Ltd.]"
+);
+const span = (text: string) => `<span style="white-space: pre-wrap;">${text}</span>`;
+const deps = { stripHtml: stripHtmlToText };
+const htmlMadeFrom = (lastEdited: "text" | "markdown", source: string) => {
+  const made = computeHtmlOnSwitchToHtml(
+    { lastEdited, composeBody: source, composeMarkdown: source },
+    deps
+  );
+  if (!made) throw new Error("no HTML was made");
+  return made;
+};
 
 describe("getSignatureBlocks", () => {
   it("makes one paragraph with a line break for every line", () => {
@@ -82,54 +97,76 @@ describe("replaceTextSignature", () => {
       );
     });
   });
-});
 
-describe("replaceMarkdownSignature", () => {
-  const contact = getSignatureBlocks(
-    "-- \nJane Doe <jane_doe@example.com>\nhttps://example.com/a_b\n\n*Example* [Ltd.]"
-  );
-  const span = (text: string) => `<span style="white-space: pre-wrap;">${text}</span>`;
-  // The editor links addresses, and the conversion escapes what Markdown reads.
-  const fromHtml = htmlToMarkdown(
-    `<p dir="auto">${span("Hello")}</p><p dir="auto">${span("--")}<br>${span("Jane Doe &lt;")}` +
+  describe("in Markdown, and in a text made from it", () => {
+    // The editor links addresses, and the conversion escapes what Markdown reads.
+    const editorHtml =
+      `<p dir="auto">${span("Hello")}</p><p dir="auto">${span("--")}<br>${span("Jane Doe &lt;")}` +
       `<a href="mailto:jane_doe@example.com">${span("jane_doe@example.com")}</a>${span("&gt;")}<br>` +
       `<a href="https://example.com/a_b">${span("https://example.com/a_b")}</a><br><br>` +
-      `${span("*Example* [Ltd.]")}</p>`
-  );
+      `${span("*Example* [Ltd.]")}</p>`;
+    const fromHtml = htmlToMarkdown(editorHtml);
 
-  it("finds a signature in the Markdown that was made from the HTML", () => {
-    expect(fromHtml).toContain("[jane\\_doe@example.com](mailto:jane_doe@example.com)");
-    expect(replaceMarkdownSignature(fromHtml, contact.text, second.text)).toBe(
-      "Hello\n\nCheers\nJane"
-    );
-    expect(replaceMarkdownSignature(fromHtml, contact.text, "")).toBe("Hello");
-  });
+    it("finds a signature in the Markdown that was made from the HTML", () => {
+      expect(fromHtml).toContain("[jane\\_doe@example.com](mailto:jane_doe@example.com)");
+      expect(replaceTextSignature(fromHtml, contact.text, second.text)).toBe(
+        "Hello\n\nCheers\nJane"
+      );
+      expect(replaceTextSignature(fromHtml, contact.text, "")).toBe("Hello");
+    });
 
-  it("puts another signature in the place of the one it added", () => {
-    const written = replaceMarkdownSignature("Hello", null, contact.text);
-    expect(written).toBe(`Hello\n\n${contact.text}`);
-    expect(replaceMarkdownSignature(written, contact.text, second.text)).toBe(
-      "Hello\n\nCheers\nJane"
-    );
-  });
+    it("finds it in the text that was made from that Markdown", () => {
+      const text = computeBodyOnSwitchToText(
+        {
+          lastEdited: "markdown",
+          composeHtml: editorHtml,
+          composeHtmlText: "",
+          composeMarkdown: fromHtml,
+          composeQuotedParts: null,
+          composeQuotedHtml: "",
+          composeIncludeOriginal: false
+        },
+        deps
+      );
+      expect(text).toContain("jane\\_doe@example.com");
+      expect(replaceTextSignature(text, contact.text, second.text)).toBe("Hello\n\nCheers\nJane");
+      expect(replaceTextSignature(text, contact.text, "")).toBe("Hello");
+    });
 
-  it("finds a signature above the quoted original", () => {
-    const quoted = "On Monday, Alex wrote:\n> Hi";
-    expect(
-      replaceMarkdownSignature(`${fromHtml}\n\n${quoted}`, contact.text, second.text, quoted)
-    ).toBe(`Hello\n\nCheers\nJane\n\n${quoted}`);
-  });
+    it("finds it in the editor's text of the HTML that Markdown rendered", () => {
+      const rendered =
+        "Hello\n\n--\nJane Doe jane_doe@example.com\nhttps://example.com/a_b\n\nExample [Ltd.]";
+      expect(replaceTextSignature(rendered, contact.text, second.text)).toBe(
+        "Hello\n\nCheers\nJane"
+      );
+    });
 
-  it("leaves lines that only render to the signature's text", () => {
-    const quotedLines = "Hello\n\n> Cheers\n> Jane";
-    const list = "Hello\n\n- Cheers\n- Jane";
-    const heading = "Hello\n\n# Cheers\nJane";
-    expect(replaceMarkdownSignature(quotedLines, second.text, "")).toBe(quotedLines);
-    expect(replaceMarkdownSignature(list, second.text, "")).toBe(list);
-    expect(replaceMarkdownSignature(heading, second.text, "")).toBe(heading);
-    expect(replaceMarkdownSignature("Hello\n\nCheers\nJohn", second.text, "")).toBe(
-      "Hello\n\nCheers\nJohn"
-    );
+    it("puts another signature in the place of the one it added", () => {
+      const written = replaceTextSignature("Hello", null, contact.text);
+      expect(written).toBe(`Hello\n\n${contact.text}`);
+      expect(replaceTextSignature(written, contact.text, second.text)).toBe(
+        "Hello\n\nCheers\nJane"
+      );
+    });
+
+    it("finds a signature above the quoted original", () => {
+      const quoted = "On Monday, Alex wrote:\n> Hi";
+      expect(
+        replaceTextSignature(`${fromHtml}\n\n${quoted}`, contact.text, second.text, quoted)
+      ).toBe(`Hello\n\nCheers\nJane\n\n${quoted}`);
+    });
+
+    it("leaves lines that only render to the signature's text", () => {
+      const quotedLines = "Hello\n\n> Cheers\n> Jane";
+      const list = "Hello\n\n- Cheers\n- Jane";
+      const heading = "Hello\n\n# Cheers\nJane";
+      expect(replaceTextSignature(quotedLines, second.text, "")).toBe(quotedLines);
+      expect(replaceTextSignature(list, second.text, "")).toBe(list);
+      expect(replaceTextSignature(heading, second.text, "")).toBe(heading);
+      expect(replaceTextSignature("Hello\n\nCheers\nJohn", second.text, "")).toBe(
+        "Hello\n\nCheers\nJohn"
+      );
+    });
   });
 });
 
@@ -149,7 +186,6 @@ describe("replaceHtmlSignature", () => {
   });
 
   it("finds the signature in the markup the editor made of it", () => {
-    const span = (text: string) => `<span style="white-space: pre-wrap;">${text}</span>`;
     const exported =
       `<p class="paragraph" dir="ltr">${span("Hello")}</p>` +
       `<p class="paragraph" dir="ltr">${span("--")}<br>${span("Jane Doe")}<br>` +
@@ -157,6 +193,55 @@ describe("replaceHtmlSignature", () => {
     const body = `<p class="paragraph" dir="ltr">${span("Hello")}</p>`;
     expect(replaceHtmlSignature(exported, first.text, second.html)).toBe(`${body}${second.html}`);
     expect(replaceHtmlSignature(exported, first.text, "")).toBe(body);
+  });
+
+  it("finds the signature in the one paragraph that was made from a text", () => {
+    const { html } = htmlMadeFrom("text", `Hello\n\n${contact.text}`);
+    expect(html).toBe(
+      "<p>Hello<br><br>-- <br>Jane Doe &lt;jane_doe@example.com&gt;<br>https://example.com/a_b" +
+        "<br><br>*Example* [Ltd.]</p>"
+    );
+    expect(replaceHtmlSignature(html, contact.text, second.html)).toBe(
+      "<p>Hello</p><p>Cheers<br>Jane</p>"
+    );
+    expect(replaceHtmlSignature(html, contact.text, "")).toBe("<p>Hello</p>");
+    // Nothing but the signature: no empty paragraph is left.
+    expect(replaceHtmlSignature(htmlMadeFrom("text", first.text).html, first.text, "")).toBe("");
+
+    const inEditor =
+      `<p class="paragraph" dir="ltr">${span("Hello")}<br><br>${span("--")}<br>` +
+      `${span("Jane Doe")}<br>${span("Tel: +00 123 &amp; more")}</p>`;
+    expect(replaceHtmlSignature(inEditor, first.text, second.html)).toBe(
+      `<p class="paragraph" dir="ltr">${span("Hello")}</p>${second.html}`
+    );
+  });
+
+  it("finds the signature that Markdown rendered and split into paragraphs", () => {
+    const { html } = htmlMadeFrom("markdown", `Hello\n\n${contact.text}`);
+    expect(html).toContain("</a></p>\n<p><em>Example</em> [Ltd.]</p>");
+    expect(replaceHtmlSignature(html, contact.text, second.html)).toBe(
+      "<p>Hello</p>\n<p>Cheers<br>Jane</p>"
+    );
+    expect(replaceHtmlSignature(html, contact.text, "")).toBe("<p>Hello</p>\n");
+  });
+
+  it("keeps what is above the signature in its paragraph", () => {
+    const picture = `<img src="data:image/png;base64,${"A".repeat(6_000_000)}">`;
+    expect(
+      replaceHtmlSignature(`<p>Hello<br>${picture}<br><br>Cheers<br>Jane</p>`, second.text, "")
+    ).toBe(`<p>Hello<br>${picture}</p>`);
+    expect(replaceHtmlSignature("<p>Hello<br><b></b><br>Cheers<br>Jane</p>", second.text, "")).toBe(
+      "<p>Hello</p>"
+    );
+  });
+
+  it("leaves a signature inside an element that starts above it", () => {
+    const bold = "<p><b>Hello<br>Cheers<br>Jane</b></p>";
+    const halfBold = "<p>Hello<b><br></b><br>Cheers<br>Jane</p>";
+    const acrossAList = "<p>Cheers</p><ul><li>Hello</li></ul><p>Jane</p>";
+    expect(replaceHtmlSignature(bold, second.text, "")).toBe(bold);
+    expect(replaceHtmlSignature(halfBold, second.text, "")).toBe(halfBold);
+    expect(replaceHtmlSignature(acrossAList, second.text, "")).toBe(acrossAList);
   });
 
   it("finds the signature before empty paragraphs at the end", () => {

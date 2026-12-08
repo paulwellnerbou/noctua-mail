@@ -1,6 +1,6 @@
 import type { Attachment } from "@/lib/data";
 import { stripStyleTags } from "@/lib/html";
-import { htmlToMarkdown } from "@/lib/markdownConvert";
+import { htmlToMarkdown, stripHtmlFromMarkdown } from "@/lib/markdownConvert";
 import type { ComposeTab } from "./composeTypes";
 
 export type ComposeContentState = {
@@ -95,7 +95,7 @@ export function buildComposePayload(
     // Strip any embedded HTML from markdown for the text/plain part, keeping
     // markdown syntax intact. Nothing else may be added here: a saved draft
     // restores this part as the editable markdown.
-    const textBody = currentMd.replace(/<[^>]+>/g, "").trim();
+    const textBody = stripHtmlFromMarkdown(currentMd).trim();
     if (html) {
       html = normalizeOutboundTableMarkup(html);
     }

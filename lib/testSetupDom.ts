@@ -6,7 +6,9 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import "./testSetupEnv";
 
-GlobalRegistrator.register();
+// A frame without `src` loads about:blank, as in a browser. Left off, every
+// mounted message frame logs an error that hides real ones.
+GlobalRegistrator.register({ settings: { enableIframePageLoading: true } });
 
 // React 19 requires this flag before `act` will drive updates.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

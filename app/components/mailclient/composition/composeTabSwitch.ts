@@ -1,5 +1,10 @@
 import { escapeHtml, forwardMetaHtmlToText, stripForwardMetaHtml } from "@/lib/html";
-import { htmlToMarkdown, markdownToHtml, textToMarkdown } from "@/lib/markdownConvert";
+import {
+  htmlToMarkdown,
+  markdownToHtml,
+  stripHtmlFromMarkdown,
+  textToMarkdown
+} from "@/lib/markdownConvert";
 import { formatQuotedBody } from "./composeContentBuilder";
 import type { ComposeQuotedParts, ComposeTab } from "./composeTypes";
 
@@ -65,7 +70,7 @@ export function computeBodyOnSwitchToText(
   }
 
   if (lastEdited === "markdown") {
-    const userText = composeMarkdown.replace(/<[^>]+>/g, "").trim();
+    const userText = stripHtmlFromMarkdown(composeMarkdown).trim();
     const quotedText = buildQuotedText(params, deps);
     const parts = [userText, quotedText].filter(Boolean);
     return parts.length > 1 ? parts.join("\n\n") : (parts[0] ?? "");

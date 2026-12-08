@@ -74,6 +74,25 @@ function draftMessage(overrides: Partial<Message> = {}) {
   } as Message;
 }
 
+/** A received mail to reply to or forward. */
+function sourceMessage(overrides: Partial<Message> = {}) {
+  return {
+    id: "source-1",
+    accountId: "acc-test",
+    folderId: "folder-inbox",
+    threadId: "thread-1",
+    messageId: "<source-1@example.test>",
+    subject: "Original",
+    from: "sender@example.test",
+    to: "me@example.test",
+    preview: "Original body",
+    date: "2026-08-14T10:00:00.000Z",
+    dateValue: 1,
+    body: "Original body",
+    ...overrides
+  } as Message;
+}
+
 type ComposeTabName = "html" | "text" | "markdown";
 
 async function switchComposeTab(root: HTMLElement, tab: ComposeTabName) {
@@ -398,20 +417,7 @@ describe("detached compose semantics", () => {
         forwardedFlags.push({ messageId: message.id, keyword, value });
       }
     });
-    const source = {
-      id: "source-1",
-      accountId: "acc-test",
-      folderId: "folder-inbox",
-      threadId: "thread-1",
-      messageId: "<source-1@example.test>",
-      subject: "Original",
-      from: "sender@example.test",
-      to: "me@example.test",
-      preview: "Original body",
-      date: "2026-08-14T10:00:00.000Z",
-      dateValue: 1,
-      body: "Original body"
-    } as Message;
+    const source = sourceMessage();
     const draft = draftMessage({
       ...source,
       id: "draft-forward-1",
@@ -449,18 +455,12 @@ describe("detached compose semantics", () => {
 });
 
 describe("forwarding a mail with a large attachment", () => {
-  const source = {
+  const source = sourceMessage({
     id: "source-big",
-    accountId: "acc-test",
-    folderId: "folder-inbox",
     threadId: "thread-big",
     messageId: "<source-big@example.test>",
     subject: "Big file",
-    from: "sender@example.test",
-    to: "me@example.test",
     preview: "See attached",
-    date: "2026-08-14T10:00:00.000Z",
-    dateValue: 1,
     body: "See attached",
     attachments: [
       {
@@ -471,7 +471,7 @@ describe("forwarding a mail with a large attachment", () => {
         inline: false
       }
     ]
-  } as Message;
+  });
 
   const attachmentFetches = (calls: ApiCall[]) =>
     calls.filter((call) => call.url.includes("/attachments/att-big"));
@@ -601,20 +601,13 @@ describe("starting a mail while another is being written", () => {
     view.baseElement.querySelector<HTMLInputElement>("#compose-modal-subject");
 
   // Its text is still to be fetched when a reply to it is started.
-  const unloadedSource = {
+  const unloadedSource = sourceMessage({
     id: "source-unloaded",
-    accountId: "acc-test",
-    folderId: "folder-inbox",
     threadId: "thread-unloaded",
     messageId: "<source-unloaded@example.test>",
-    subject: "Original",
-    from: "sender@example.test",
-    to: "me@example.test",
     preview: "",
-    date: "2026-08-14T10:00:00.000Z",
-    dateValue: 1,
     body: ""
-  } as Message;
+  });
 
   async function writeMail(rendered: ReturnType<typeof renderCompose>, subject: string) {
     await act(async () => {
@@ -1417,24 +1410,79 @@ describe("a signature picked in one tab", () => {
     cleanup();
   }, 20000);
 
+  it("takes the place of the one in the Text that was made from the Markdown", async () => {
+    const {
+      rendered,
+      switchTab,
+      pickSignature,
+      textBody,
+      markdownBody,
+      editorText,
+      editorMarkupIsTheMail
+    } = renderWithSignature();
+
+    await act(async () => {
+      rendered.handleRef.current?.openCompose("new");
+    });
+    await pickSignature("Contact");
+    await waitFor(() => expect(editorText()).toContain("Jane Doe"));
+    await editorMarkupIsTheMail();
+
+    await switchTab("markdown");
+    await waitFor(() => expect(markdownBody()?.value ?? "").toContain("jane\\_doe@example.test"));
+    // Written in the Markdown tab: the text is made from the Markdown, not the HTML.
+    await act(async () => {
+      fireEvent.change(markdownBody()!, {
+        target: { value: `Ask <team@example.test>\n\n${markdownBody()!.value}` }
+      });
+    });
+
+    await switchTab("text");
+    await waitFor(() => expect(textBody()?.value ?? "").toContain("jane\\_doe@example.test"));
+    await pickSignature("Short");
+    await waitFor(() => expect(textBody()?.value).toBe("Ask <team@example.test>\n\nCheers"));
+
+    cleanup();
+  }, 20000);
+
+  it("takes the place of the one in the HTML that was made from the Text", async () => {
+    const { rendered, switchTab, pickSignature, textBody, editorText } = renderWithSignature();
+    const lastSave = () =>
+      JSON.stringify(
+        rendered.calls.filter((call) => call.url.includes("/drafts/save")).at(-1)?.body ?? null
+      );
+
+    await act(async () => {
+      rendered.handleRef.current?.openCompose("new");
+    });
+    await switchTab("text");
+    await act(async () => {
+      fireEvent.change(textBody()!, { target: { value: "Hello" } });
+    });
+    await pickSignature("Work");
+    await waitFor(() => expect(textBody()?.value).toBe("Hello\n\n-- \nKind regards"));
+
+    // The HTML made from the text is one paragraph, the signature its last lines.
+    await switchTab("html");
+    await waitFor(() => expect(editorText()).toContain("Kind regards"));
+    await pickSignature("Short");
+    await waitFor(() => expect(editorText()).toContain("Cheers"));
+    expect(editorText()).toContain("Hello");
+    expect(editorText()).not.toContain("Kind regards");
+    await waitFor(() => expect(lastSave()).toContain("Cheers"), { timeout: 10_000 });
+    expect(lastSave()).not.toContain("Kind regards");
+
+    cleanup();
+  }, 20000);
+
   it("takes the place of the one above the quoted original in the Text tab", async () => {
     const { rendered, switchTab, pickSignature, textBody, editorText, editorMarkupIsTheMail } =
       renderWithSignature();
-    const original = {
-      id: "source-1",
-      accountId: "acc-test",
-      folderId: "folder-inbox",
-      threadId: "thread-1",
-      messageId: "<source-1@example.test>",
-      subject: "Original",
-      from: "sender@example.test",
-      to: "me@example.test",
+    const original = sourceMessage({
       preview: "Quoted line",
-      date: "2026-08-14T10:00:00.000Z",
-      dateValue: 1,
       body: "Quoted line",
       htmlBody: "<p>Quoted line</p>"
-    } as Message;
+    });
 
     await act(async () => {
       await rendered.handleRef.current?.openCompose("reply", original);
@@ -1468,19 +1516,13 @@ describe("compose initialization errors", () => {
       },
       reportError: (message) => errors.push(message)
     });
-    const source = {
+    const source = sourceMessage({
       id: "source-without-content",
-      accountId: "acc-test",
-      folderId: "folder-inbox",
       subject: "Needs hydration",
-      from: "sender@example.test",
-      to: "me@example.test",
       preview: "",
-      date: "2026-08-14T10:00:00.000Z",
-      dateValue: 1,
       body: "",
       htmlBody: ""
-    } as Message;
+    });
 
     await act(async () => {
       await handleRef.current?.openCompose("reply", source);
