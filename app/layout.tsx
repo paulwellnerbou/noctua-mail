@@ -4,6 +4,7 @@ import { Theme } from "@radix-ui/themes";
 import Script from "next/script";
 import { APP_THEME_COLOR } from "@/lib/ui/theme";
 import { DEFAULT_APP_TITLE } from "@/lib/appBranding";
+import DesktopLinks from "./components/DesktopLinks";
 import "@radix-ui/themes/styles.css";
 import "./globals.css";
 
@@ -41,6 +42,7 @@ export default function RootLayout({
             } as CSSProperties
           }
         >
+          <DesktopLinks />
           <main>{children}</main>
         </Theme>
       </body>

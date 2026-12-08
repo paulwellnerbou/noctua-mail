@@ -28,6 +28,7 @@ import composeStyles from "./Compose.module.css";
 import styles from "./ComposeMessageField.module.css";
 import ComposeInviteSection from "./ComposeInviteSection";
 import ComposeImageDropMenu from "./ComposeImageDropMenu";
+import { currentComposeBody } from "./useComposeState";
 
 // @lexical/* (~5 MB of packages) only mounts when the user switches to the
 // HTML compose tab — keep it out of the initial MailClient chunk.
@@ -256,7 +257,7 @@ export default function ComposeMessageField({
 
     if (nextTab === "html") {
       composeEditorInitRef.current = false;
-      const currentBody = composeTextRef.current?.value || composeBody;
+      const currentBody = currentComposeBody(composeTextRef, composeBody);
       const result = computeHtmlOnSwitchToHtml(
         { lastEdited, composeBody: currentBody, composeMarkdown: currentMarkdown },
         { stripHtml }
@@ -274,7 +275,7 @@ export default function ComposeMessageField({
     }
 
     if (nextTab === "text") {
-      const currentBody = composeTextRef.current?.value || composeBody;
+      const currentBody = currentComposeBody(composeTextRef, composeBody);
       const nextText = computeBodyOnSwitchToText(
         {
           lastEdited,
@@ -295,13 +296,14 @@ export default function ComposeMessageField({
     }
 
     if (nextTab === "markdown") {
-      const currentBody = composeTextRef.current?.value || composeBody;
+      const currentBody = currentComposeBody(composeTextRef, composeBody);
       const nextMd = computeMarkdownOnSwitchToMarkdown({
         lastEdited,
         composeBody: currentBody,
         composeHtml
       });
       if (nextMd !== null) setComposeMarkdown(nextMd);
+      if (lastEdited === "text") setComposeBody(currentBody);
       setComposeTab("markdown");
     }
   };
@@ -656,14 +658,14 @@ export default function ComposeMessageField({
             }}
             onInlineImage={handleInlineImage}
             onFilesDrop={addDroppedFiles}
-            onChange={(nextHtml, nextText) => {
+            onChange={(nextHtml, nextText, byUser) => {
               setComposeHtml(nextHtml);
               setComposeHtmlText(nextText);
               composeEditorInitRef.current = true;
-              // Quoted-node syncs and editor seeding fire onChange without
-              // altering the exported content — don't mark the draft dirty
-              // unless the HTML or text actually changed.
-              if (nextHtml === composeHtml && nextText === composeHtmlText) {
+              // Loading a mail into the editor and syncing its quoted node
+              // fire onChange too — don't mark the draft dirty unless the
+              // user changed the HTML or text.
+              if (!byUser || (nextHtml === composeHtml && nextText === composeHtmlText)) {
                 return;
               }
               composeDirtyRef.current = true;

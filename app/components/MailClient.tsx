@@ -41,6 +41,8 @@ import ComposeOrchestrator, {
 } from "./mailclient/composition/ComposeOrchestrator";
 import type { ComposeMode } from "./mailclient/composition/composeTypes";
 import { parseMailto } from "@/lib/mailto";
+import { onDesktopMailLink } from "@/lib/ui/desktopMailLinks";
+import { saveFile } from "@/lib/ui/saveFile";
 import {
   buildSavedDraftListMessage,
   reconcileSavedDraftMessages
@@ -68,6 +70,7 @@ import {
 } from "./mailclient/messagelist/listDebug";
 import { getCollapsedRootThreadMessageIds } from "./mailclient/messagelist/listInteractions";
 import { selectAllVisibleMessages } from "./mailclient/messagelist/listSelection";
+import { keyIsForMailList } from "./mailclient/messagelist/listShortcuts";
 import { useMessageListHelpers } from "./mailclient/messagelist/useMessageListHelpers";
 import { useMessageListSelectionController } from "./mailclient/messagelist/useMessageListSelectionController";
 import {
@@ -170,6 +173,7 @@ import {
   type VirtualFolderDefinition
 } from "./mailclient/useSearchState";
 import { useReminderNotifications } from "./mailclient/useReminderNotifications";
+import { useDesktopDownloadNotices } from "./mailclient/useDesktopDownloadNotices";
 import { useMessageData } from "./mailclient/useMessageData";
 import { useThreadContent } from "./mailclient/useThreadContent";
 import { useSyncController } from "./mailclient/useSyncController";
@@ -528,6 +532,7 @@ export default function MailClient({
     buildVersionLabel,
     apiFetch
   });
+  useDesktopDownloadNotices(pushNotice, { reportError });
 
   const refreshFolders = useCallback(async (accountIdOverride?: string): Promise<Folder[] | null> => {
     const targetAccountId = accountIdOverride?.trim() || activeAccountId;
@@ -645,14 +650,16 @@ export default function MailClient({
     hasUnsavedChanges: false,
     draftSaving: false,
     sendingMail: false,
-    discardingDraft: false
+    discardingDraft: false,
+    handingOver: false
   });
   const {
     composeOpen,
     composeView,
     composeMode,
     composeDraftId,
-    composeReplyMessage
+    composeReplyMessage,
+    handingOver: composeHandingOver
   } = composeMirror;
   // Separate mirror so the draft-save relative-time interval can still drive
   // MailClient re-renders while a saved draft exists.
@@ -1940,9 +1947,12 @@ export default function MailClient({
     composeHandleRef.current?.openCompose(mode, message, asNew, prefill);
   };
 
-  // Pending mailto: query (from ?mailto=...) — captured on mount, applied once
-  // an account is active and the compose orchestrator is mounted.
+  // Pending mailto: link — from ?mailto=... on mount, or handed over by the
+  // desktop shell for a mail link followed in one of its windows. Applied once
+  // an account is active and the compose orchestrator is mounted, which it is
+  // not while the sign-in screen is shown.
   const pendingMailtoRef = useRef<ComposeOpenPrefill | null>(null);
+  const [desktopMailLinks, setDesktopMailLinks] = useState(0);
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -1954,12 +1964,20 @@ export default function MailClient({
     const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
     window.history.replaceState({}, "", nextUrl);
   }, []);
+  useEffect(
+    () =>
+      onDesktopMailLink((mailto) => {
+        pendingMailtoRef.current = parseMailto(mailto);
+        setDesktopMailLinks((count) => count + 1);
+      }),
+    []
+  );
   useEffect(() => {
     const prefill = pendingMailtoRef.current;
     if (!prefill || !currentAccount || !composeHandleRef.current) return;
     pendingMailtoRef.current = null;
     composeHandleRef.current.openCompose("new", undefined, false, prefill);
-  }, [currentAccount]);
+  }, [currentAccount, desktopMailLinks]);
 
   // Topics arrive with the messages API response; a thread's first message wins.
   const messageTopicsById = useMemo(() => {
@@ -3734,11 +3752,6 @@ export default function MailClient({
   const folderSpecialIconFn = (folder: Folder) => folderSpecialIcon(folder);
 
   useEffect(() => {
-    const isTypingTarget = (target: EventTarget | null) => {
-      if (!(target instanceof HTMLElement)) return false;
-      if (target.isContentEditable) return true;
-      return Boolean(target.closest("input, textarea, select"));
-    };
     const isMessageListShortcutTarget = (target: EventTarget | null) =>
       target instanceof HTMLElement &&
       Boolean(target.closest('[data-message-list-row="true"]'));
@@ -3814,7 +3827,13 @@ export default function MailClient({
       const isTodoKey = key === "t" && !event.metaKey && !event.ctrlKey && !event.altKey;
       const isActionShortcut = isMarkReadKey || isMarkUnreadKey || isFlagKey || isTodoKey;
       if (!isDeleteKey && !isActionShortcut && !isSelectAllKey) return;
-      if (isTypingTarget(event.target)) return;
+      if (
+        !keyIsForMailList({
+          target: event.target,
+          composerCoversMails: showComposeModal,
+          composerHandingOver: composeHandingOver
+        })
+      ) return;
       if (isSelectAllKey) {
         if (!isMessageListShortcutTarget(event.target)) return;
         event.preventDefault();
@@ -3885,10 +3904,12 @@ export default function MailClient({
   }, [
     activeMessageId,
     collapsedThreads,
+    composeHandingOver,
     handleDeleteMessage,
     handleDeleteMessagesByIds,
     resolveMessagesByIds,
     selectionStore,
+    showComposeModal,
     supportsThreads,
     threadScopeMessages,
     visibleMessages
@@ -5107,13 +5128,10 @@ export default function MailClient({
       }
       const data = (await res.json()) as { source?: string };
       if (!data?.source) return;
-      const blob = new Blob([data.source], { type: "message/rfc822" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${message.subject || "message"}.eml`;
-      link.click();
-      URL.revokeObjectURL(url);
+      saveFile(
+        new Blob([data.source], { type: "message/rfc822" }),
+        `${message.subject || "message"}.eml`
+      );
     } catch {
       reportError("Download failed due to a network error.");
     }

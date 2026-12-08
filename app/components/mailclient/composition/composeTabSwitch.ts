@@ -1,5 +1,10 @@
 import { escapeHtml, forwardMetaHtmlToText, stripForwardMetaHtml } from "@/lib/html";
-import { htmlToMarkdown, markdownToHtml, textToMarkdown } from "@/lib/markdownConvert";
+import {
+  htmlToMarkdown,
+  markdownToHtml,
+  stripHtmlFromMarkdown,
+  textToMarkdown
+} from "@/lib/markdownConvert";
 import { formatQuotedBody } from "./composeContentBuilder";
 import type { ComposeQuotedParts, ComposeTab } from "./composeTypes";
 
@@ -13,6 +18,35 @@ export type TextBodyParams = {
   composeIncludeOriginal: boolean;
 };
 
+export type QuotedTextParams = Pick<
+  TextBodyParams,
+  "composeQuotedParts" | "composeQuotedHtml" | "composeIncludeOriginal"
+>;
+
+/** The quoted original as the text that a body made from the HTML or Markdown ends with. */
+export function buildQuotedText(
+  params: QuotedTextParams,
+  deps: { stripHtml: (html: string) => string }
+): string {
+  const { composeQuotedParts, composeQuotedHtml, composeIncludeOriginal } = params;
+  const { stripHtml } = deps;
+  if (!composeIncludeOriginal) return "";
+  if (composeQuotedParts) {
+    const meta = forwardMetaHtmlToText(composeQuotedParts.metaHtml ?? "");
+    const header = [stripHtml(composeQuotedParts.headerHtml), meta && `${meta}\n`]
+      .filter(Boolean)
+      .join("\n");
+    const body = stripHtml(composeQuotedParts.bodyHtml);
+    return formatQuotedBody(body, header).trimStart();
+  }
+  if (composeQuotedHtml) {
+    const meta = forwardMetaHtmlToText(composeQuotedHtml);
+    const body = stripHtml(stripForwardMetaHtml(composeQuotedHtml));
+    return [meta, body].filter(Boolean).join("\n\n");
+  }
+  return "";
+}
+
 /**
  * Computes the plain-text body to show when switching to the Text tab.
  *
@@ -25,45 +59,19 @@ export function computeBodyOnSwitchToText(
   params: TextBodyParams,
   deps: { stripHtml: (html: string) => string }
 ): string {
-  const {
-    lastEdited,
-    composeHtml,
-    composeHtmlText,
-    composeMarkdown,
-    composeQuotedParts,
-    composeQuotedHtml,
-    composeIncludeOriginal
-  } = params;
+  const { lastEdited, composeHtml, composeHtmlText, composeMarkdown } = params;
   const { stripHtml } = deps;
-
-  const buildQuotedText = (): string => {
-    if (!composeIncludeOriginal) return "";
-    if (composeQuotedParts) {
-      const meta = forwardMetaHtmlToText(composeQuotedParts.metaHtml ?? "");
-      const header = [stripHtml(composeQuotedParts.headerHtml), meta && `${meta}\n`]
-        .filter(Boolean)
-        .join("\n");
-      const body = stripHtml(composeQuotedParts.bodyHtml);
-      return formatQuotedBody(body, header).trimStart();
-    }
-    if (composeQuotedHtml) {
-      const meta = forwardMetaHtmlToText(composeQuotedHtml);
-      const body = stripHtml(stripForwardMetaHtml(composeQuotedHtml));
-      return [meta, body].filter(Boolean).join("\n\n");
-    }
-    return "";
-  };
 
   if (lastEdited === "html") {
     const userText = composeHtmlText || stripHtml(composeHtml);
-    const quotedText = buildQuotedText();
+    const quotedText = buildQuotedText(params, deps);
     const parts = [userText, quotedText].filter(Boolean);
     return parts.length > 1 ? parts.join("\n\n") : (parts[0] ?? "");
   }
 
   if (lastEdited === "markdown") {
-    const userText = composeMarkdown.replace(/<[^>]+>/g, "").trim();
-    const quotedText = buildQuotedText();
+    const userText = stripHtmlFromMarkdown(composeMarkdown).trim();
+    const quotedText = buildQuotedText(params, deps);
     const parts = [userText, quotedText].filter(Boolean);
     return parts.length > 1 ? parts.join("\n\n") : (parts[0] ?? "");
   }

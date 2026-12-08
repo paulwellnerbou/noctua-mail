@@ -6,6 +6,7 @@ import type React from "react";
 import { buildAccountComposeTranslatePath } from "@/lib/accountApiPaths";
 import { normalizeDeeplTargetLang } from "@/lib/deeplLanguages";
 import type { ComposeTab } from "./composeTypes";
+import { cancelPendingBodyUpdate, currentComposeBody } from "./useComposeState";
 
 // Written when the user picks a compose target language, so the next compose
 // session starts from the language they last translated a draft into (which is
@@ -130,10 +131,7 @@ export function useComposeTranslation({
   }, []);
 
   const clearBodyDebounce = useCallback(() => {
-    if (composeBodyDebounceRef.current) {
-      clearTimeout(composeBodyDebounceRef.current);
-      composeBodyDebounceRef.current = null;
-    }
+    cancelPendingBodyUpdate(composeBodyDebounceRef);
   }, [composeBodyDebounceRef]);
 
   const translate = useCallback(async (liveHtml?: { html: string; text: string }) => {
@@ -142,7 +140,7 @@ export function useComposeTranslation({
     // is uncontrolled, markdown state updates are debounced, and the HTML
     // editor's export is deferred to an animation frame that a throttled
     // window may not have run yet.
-    const body = composeTextRef.current?.value ?? composeBody;
+    const body = currentComposeBody(composeTextRef, composeBody);
     const markdown = composeMarkdownRef.current;
     const html = liveHtml?.html ?? composeHtml;
     const htmlText = liveHtml?.text ?? composeHtmlText;

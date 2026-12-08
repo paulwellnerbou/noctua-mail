@@ -4,14 +4,9 @@ import {
   onDesktopNotificationOpen,
   showDesktopNotification
 } from "./desktopNotifications";
+import { closeShellPage, openShellPage, raiseShellEvent } from "./testDesktopShellPage";
 
-const globals = globalThis as Record<string, unknown>;
-const originalWindow = globals.window;
-
-afterEach(() => {
-  if (originalWindow === undefined) delete globals.window;
-  else globals.window = originalWindow;
-});
+afterEach(closeShellPage);
 
 const target: NotificationTarget = {
   url: "/?accountId=acc-1&messageId=%3Cm1%40example.com%3E",
@@ -19,22 +14,8 @@ const target: NotificationTarget = {
   accountId: "acc-1"
 };
 
-type Invoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
-
-/** Stands in for a mail page inside the desktop shell. */
-function openShellPage(invoke: Invoke = async () => null) {
-  const page = Object.assign(new EventTarget(), { __TAURI_INTERNALS__: { invoke } });
-  globals.window = page;
-  return page;
-}
-
-/**
- * Runs what the shell runs in the page when a notification is clicked
- * (`notification_open_script` in `src-tauri/src/main.rs`).
- */
 function clickNotification(page: EventTarget, clicked: unknown) {
-  const script = `window.dispatchEvent(new CustomEvent("noctua:notification-open", { detail: ${JSON.stringify(clicked)} }));`;
-  new Function("window", script)(page);
+  raiseShellEvent(page, "noctua:notification-open", clicked);
 }
 
 describe("desktop notifications", () => {

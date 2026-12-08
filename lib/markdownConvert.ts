@@ -29,6 +29,7 @@ import { FORWARD_META_ATTR, forwardMetaHtmlToText } from "./html";
  * | html → text    | Inbound IMAP preview / QP fallback        | `html-to-text` via `convert()` (lib/mail/imap.ts)   |
  * | html → html    | Display sanitization                      | `sanitizeHtmlForDisplay` (@/lib/html)               |
  * | text → md      | Compose tab switch (text → markdown tab)  | `textToMarkdown` (this file; pass-through)          |
+ * | md → text      | Tab switch, text/plain of a markdown mail | `stripHtmlFromMarkdown` (this file; source kept)    |
  * | text → html    | Compose tab switch (text → html tab)      | inline `<p>…</p>` in composeTabSwitch.ts            |
  *
  * Why two `html → text` paths?
@@ -117,6 +118,18 @@ export function htmlToMarkdown(html: string): string {
   // Turndown escapes every line-leading hyphen, but only "- " list markers and
   // dash-only rules need it; "-- " signatures and dashed separators do not.
   return td.turndown(html).replace(/^\\-(?=-)(?!-{2,}\s*$)/gm, "-");
+}
+
+// What Markdown reads as HTML: tags and comments. An address or a link in
+// angle brackets and a comparison are text.
+const HTML_IN_MARKDOWN = /<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>|<!--[\s\S]*?-->/gi;
+
+/**
+ * Markdown source without the HTML embedded in it: the plain text of a mail
+ * written in Markdown. Its Markdown notation stays.
+ */
+export function stripHtmlFromMarkdown(markdown: string): string {
+  return markdown.replace(HTML_IN_MARKDOWN, "");
 }
 
 /**

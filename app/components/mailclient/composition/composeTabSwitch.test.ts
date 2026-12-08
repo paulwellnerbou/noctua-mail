@@ -198,6 +198,13 @@ describe("computeBodyOnSwitchToText – from Markdown", () => {
     expect(result).not.toContain("<");
   });
 
+  it("keeps an address in angle brackets and a comparison", () => {
+    const composeMarkdown = "Write to Jane <jane@example.com> today.\n\nif a < b and c > d";
+    expect(
+      computeBodyOnSwitchToText(textParams({ lastEdited: "markdown", composeMarkdown }), stripDeps)
+    ).toBe(composeMarkdown);
+  });
+
   it("includes quoted content when coming from markdown and quoted parts present", () => {
     const result = computeBodyOnSwitchToText(
       textParams({

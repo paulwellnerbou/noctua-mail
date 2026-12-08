@@ -1,4 +1,4 @@
-import type { ComposeState } from "./useComposeState";
+import { cancelPendingBodyUpdate, type ComposeState } from "./useComposeState";
 
 type ResettableComposeState = Pick<
   ComposeState,
@@ -65,10 +65,7 @@ type ResettableComposeState = Pick<
 >;
 
 export function resetComposeSession(compose: ResettableComposeState) {
-  if (compose.composeBodyDebounceRef.current) {
-    clearTimeout(compose.composeBodyDebounceRef.current);
-    compose.composeBodyDebounceRef.current = null;
-  }
+  cancelPendingBodyUpdate(compose.composeBodyDebounceRef);
   if (compose.draftSaveTimerRef.current !== null) {
     clearTimeout(compose.draftSaveTimerRef.current);
     compose.draftSaveTimerRef.current = null;

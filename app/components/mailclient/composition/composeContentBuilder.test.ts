@@ -266,6 +266,12 @@ describe("buildComposePayload — markdown mode", () => {
     expect(result.text).toBe("Hello world");
   });
 
+  it("keeps an address in angle brackets and a comparison in the text/plain part", () => {
+    const composeMarkdown = "Write to Jane <jane@example.com> today.\n\nif a < b and c > d";
+    const result = buildComposePayload(makeState({ composeTab: "markdown", composeMarkdown }), deps);
+    expect(result.text).toBe(composeMarkdown);
+  });
+
   it("keeps the text/plain part equal to the markdown source so drafts round-trip", () => {
     const result = buildComposePayload(
       makeState({

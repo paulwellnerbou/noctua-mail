@@ -32,6 +32,20 @@ export async function invokeDesktopCommand(
 }
 
 /**
+ * Calls `handler` with the detail of every DOM event `name`. The desktop shell
+ * raises such events in the page to report what happened outside it. Returns
+ * the function that stops listening.
+ */
+export function onDesktopEvent<Detail>(
+  name: string,
+  handler: (detail: Detail) => void
+): () => void {
+  const listener = (event: Event) => handler((event as CustomEvent<Detail>).detail);
+  window.addEventListener(name, listener);
+  return () => window.removeEventListener(name, listener);
+}
+
+/**
  * Returns true when the server is the desktop app's own local one, which has
  * a single user and no invite codes. The shell can also show a hosted server,
  * and a browser can open the local one, so this is not `isDesktopShell()`.

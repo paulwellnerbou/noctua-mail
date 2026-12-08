@@ -1,4 +1,4 @@
-import { invokeDesktopCommand } from "@/lib/desktop";
+import { invokeDesktopCommand, onDesktopEvent } from "@/lib/desktop";
 
 /**
  * What a click on a notification opens. The service worker posts the same
@@ -39,7 +39,5 @@ export async function showDesktopNotification(
 export function onDesktopNotificationOpen(
   handler: (target: NotificationTarget) => void
 ): () => void {
-  const listener = (event: Event) => handler((event as CustomEvent<NotificationTarget>).detail);
-  window.addEventListener(NOTIFICATION_OPEN_EVENT, listener);
-  return () => window.removeEventListener(NOTIFICATION_OPEN_EVENT, listener);
+  return onDesktopEvent(NOTIFICATION_OPEN_EVENT, handler);
 }

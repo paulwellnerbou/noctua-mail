@@ -8,7 +8,13 @@ import {
 import type { Message } from "@/lib/data";
 import type { ComposePayload } from "./composeContentBuilder";
 import { registerRecentLocalDraftSave } from "../recentLocalDraftSaves";
-import { buildDraftSavePayload, getDraftChangeState } from "./draftSaveUtils";
+import {
+  HANDOFF_SAVE_LIMIT_MS,
+  buildDraftSavePayload,
+  getDraftChangeState,
+  settlesWithin,
+  uploadAllowanceMs
+} from "./draftSaveUtils";
 import type {
   ComposeReplyHeaders,
   ComposeSelectionState,
@@ -80,6 +86,8 @@ export type UseDraftManagerParams = {
 
   // Content builder
   buildComposePayload: (options?: { preferText?: boolean }) => ComposePayload;
+
+  handoffSaveLimitMs?: number;
 };
 
 export function useDraftManager(params: UseDraftManagerParams) {
@@ -128,11 +136,13 @@ export function useDraftManager(params: UseDraftManagerParams) {
     apiFetch,
     reportError,
     readErrorMessage,
-    buildComposePayload
+    buildComposePayload,
+    handoffSaveLimitMs = HANDOFF_SAVE_LIMIT_MS
   } = params;
   const activeAccountIdRef = useRef(activeAccountId);
   const accountScopeVersionRef = useRef(0);
   const draftSaveLoopPromiseRef = useRef<Promise<void> | null>(null);
+  const uploadingDraftRef = useRef<DraftSavePayload | null>(null);
   // Bumped before any passive effect of the new account can start a save, so
   // requests still in flight for the previous account fail the scope check.
   useLayoutEffect(() => {
@@ -245,7 +255,14 @@ export function useDraftManager(params: UseDraftManagerParams) {
         while (pendingDraftSaveRef.current) {
           const next = pendingDraftSaveRef.current;
           pendingDraftSaveRef.current = null;
-          await saveDraftNow(next.payload, next.hash);
+          // Queued while the save before it was storing the same content.
+          if (next.hash === lastDraftHashRef.current) continue;
+          uploadingDraftRef.current = next.payload;
+          try {
+            await saveDraftNow(next.payload, next.hash);
+          } finally {
+            if (uploadingDraftRef.current === next.payload) uploadingDraftRef.current = null;
+          }
         }
       } finally {
         draftSaveInFlightRef.current = false;
@@ -393,14 +410,21 @@ export function useDraftManager(params: UseDraftManagerParams) {
       );
       saveDraft(payload, changeState.hash);
     }
-    await flushPendingDraftSaves();
+    // The composer takes no input while it waits here, and a save request
+    // that gets no answer would hold it for good. A save that only uploads
+    // slowly is not one of those.
+    const limitMs =
+      handoffSaveLimitMs +
+      uploadAllowanceMs([uploadingDraftRef.current, pendingDraftSaveRef.current?.payload]);
+    const settled = await settlesWithin(flushPendingDraftSaves(), limitMs);
     return {
       draftId: composeDraftIdRef.current,
       hasContent: changeState.hasContent,
       saved:
-        (!changeState.hasContent && !composeDraftIdRef.current) ||
-        !changeState.hasUnsavedChanges ||
-        lastDraftHashRef.current === changeState.hash
+        settled &&
+        ((!changeState.hasContent && !composeDraftIdRef.current) ||
+          !changeState.hasUnsavedChanges ||
+          lastDraftHashRef.current === changeState.hash)
     };
   };
 
