@@ -8,8 +8,10 @@ import { computeComposeInitState } from "./composeInitState";
 import {
   getSignatureBlocks,
   replaceHtmlSignature,
+  replaceMarkdownSignature,
   replaceTextSignature
 } from "./composeSignature";
+import { buildQuotedText } from "./composeTabSwitch";
 import type { ComposeMode, ComposeTab } from "./composeTypes";
 import {
   cancelPendingBodyUpdate,
@@ -58,19 +60,28 @@ export function useComposeController({
   const applySignatureToCompose = (signature: { id: string; body: string } | null) => {
     const next = signature ? getSignatureBlocks(signature.body) : { text: "", html: "" };
     const previousText = composeSignatureRef.current?.text ?? null;
-    const withTextSignature = (value: string) =>
-      replaceTextSignature(value, previousText, next.text);
+    const quotedText = buildQuotedText(compose, { stripHtml });
     // What is typed in the Text and Markdown tabs is ahead of their states.
     cancelPendingBodyUpdate(composeBodyDebounceRef);
-    const body = currentComposeBody(composeTextRef, compose.composeBody);
-    const markdown = withTextSignature(composeMarkdownRef.current);
+    const body = replaceTextSignature(
+      currentComposeBody(composeTextRef, compose.composeBody),
+      previousText,
+      next.text,
+      quotedText
+    );
+    const markdown = replaceMarkdownSignature(
+      composeMarkdownRef.current,
+      previousText,
+      next.text,
+      quotedText
+    );
     // Every format gets it: a tab switch keeps the format that was edited
     // last as it is and makes only the others from it.
-    compose.setComposeBody(withTextSignature(body));
+    compose.setComposeBody(body);
     composeMarkdownRef.current = markdown;
     compose.setComposeMarkdown(markdown);
     compose.setComposeHtml((value) => replaceHtmlSignature(value, previousText, next.html));
-    compose.setComposeHtmlText(withTextSignature);
+    compose.setComposeHtmlText((value) => replaceTextSignature(value, previousText, next.text));
     compose.setComposeEditorReset((prev) => prev + 1);
     composeDirtyRef.current = true;
     composeSignatureRef.current = signature ? { id: signature.id, text: next.text } : null;

@@ -6,7 +6,8 @@ import {
   computeDraftHash,
   getDraftChangeState,
   hasDraftContent,
-  settlesWithin
+  settlesWithin,
+  uploadAllowanceMs
 } from "./draftSaveUtils";
 
 const ATTACHMENTS: Attachment[] = [
@@ -238,6 +239,32 @@ describe("settlesWithin", () => {
   it("fails with the work", async () => {
     await expect(settlesWithin(Promise.reject(new Error("no connection")), 1000)).rejects.toThrow(
       "no connection"
+    );
+  });
+});
+
+describe("uploadAllowanceMs", () => {
+  it("is nothing when no save is waiting", () => {
+    expect(uploadAllowanceMs([])).toBe(0);
+    expect(uploadAllowanceMs([null, undefined])).toBe(0);
+  });
+
+  it("grows with the text and the attachments of every save", () => {
+    const text = { to: "", subject: "", text: "a".repeat(1000), html: "b".repeat(2000) };
+    const withFile = {
+      ...text,
+      markdown: "c".repeat(500),
+      attachments: [
+        { ...ATTACHMENTS[0], dataUrl: `data:text/plain;base64,${"A".repeat(13_000_000)}` },
+        ATTACHMENTS[1]
+      ]
+    };
+    expect(uploadAllowanceMs([text])).toBe(30);
+    // 13 MB at 100 kB/s.
+    expect(uploadAllowanceMs([withFile])).toBeGreaterThan(130_000);
+    expect(uploadAllowanceMs([withFile])).toBeLessThan(131_000);
+    expect(uploadAllowanceMs([text, null, withFile])).toBe(
+      uploadAllowanceMs([text]) + uploadAllowanceMs([withFile])
     );
   });
 });

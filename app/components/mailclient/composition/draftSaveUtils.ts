@@ -34,8 +34,27 @@ function buildAttachmentHash(attachments: Attachment[]): string {
     .join("|");
 }
 
-/** How long a mail that is handed over waits for its save. */
+/** How long a mail that is handed over waits for its save, on top of the time its upload may take. */
 export const HANDOFF_SAVE_LIMIT_MS = 30_000;
+
+// 100 kB/s, a slow uplink.
+const UPLOAD_MS_PER_BYTE = 0.01;
+
+function draftSaveBytes(payload: DraftSavePayload) {
+  const attachments = payload.attachments ?? [];
+  return (
+    payload.text.length +
+    (payload.html?.length ?? 0) +
+    (payload.markdown?.length ?? 0) +
+    attachments.reduce((sum, attachment) => sum + (attachment.dataUrl?.length ?? 0), 0)
+  );
+}
+
+/** How long the upload of draft saves may take: each carries its attachments' bytes. */
+export function uploadAllowanceMs(saves: Array<DraftSavePayload | null | undefined>) {
+  const bytes = saves.reduce((sum, save) => sum + (save ? draftSaveBytes(save) : 0), 0);
+  return Math.round(bytes * UPLOAD_MS_PER_BYTE);
+}
 
 /** False when `work` is still running after `limitMs`; it runs on then. */
 export async function settlesWithin(work: Promise<unknown>, limitMs: number) {

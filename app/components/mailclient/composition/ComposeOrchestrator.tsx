@@ -242,7 +242,7 @@ export type ComposeOrchestratorProps = {
     draftId: string | null
   ) => void;
 
-  /** How long a mail that is handed over waits for its save. */
+  /** How long a mail that is handed over waits for its save, on top of the time its upload may take. */
   handoffSaveLimitMs?: number;
 };
 
