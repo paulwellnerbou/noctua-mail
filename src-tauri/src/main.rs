@@ -19,6 +19,9 @@ use tauri::{
 use tauri_plugin_notification::{ActionPerformed, NotificationExt};
 use tauri_plugin_shell::{process::CommandChild, ShellExt};
 
+#[cfg(target_os = "macos")]
+mod mac_notifications;
+
 const APP_TITLE: &str = "Noctua Mail";
 const MAIN_WINDOW: &str = "main";
 const CONNECTION_MENU_ID: &str = "connection";
@@ -605,9 +608,33 @@ fn set_window_title(window: WebviewWindow, title: String) -> Result<(), String> 
         .map_err(|e| format!("Failed to set window title: {e}"))
 }
 
+/// What a notification carries for the click on it.
+#[derive(Debug, PartialEq)]
+struct NotificationClick {
+    /// The origin of the page that raised the notification.
+    origin: String,
+    /// What the click opens. The shell does not read it.
+    target: serde_json::Value,
+}
+
+impl NotificationClick {
+    /// What the click opens, if `page` comes from the server that raised the
+    /// notification. A notification outlives its page, and the app may have
+    /// been connected to another server since.
+    fn target_for(&self, page: &Url) -> Option<&serde_json::Value> {
+        is_page_of(&self.origin, page).then_some(&self.target)
+    }
+}
+
+/// Whether the shell shows notifications itself, through `mac_notifications`.
+/// `tauri dev` has no app bundle and with it no notification centre of its
+/// own; there the plugin shows them in the name of the terminal.
+fn shows_own_notifications() -> bool {
+    cfg!(target_os = "macos") && !tauri::is_dev()
+}
+
 /// Shows a system notification for the calling mail page. `target` says what
-/// a click on it opens. The shell does not read it: `on_notification_action`
-/// hands it back to the page.
+/// a click on it opens: `open_notification` hands it back to the page.
 #[tauri::command]
 fn show_notification(
     app: AppHandle,
@@ -617,25 +644,31 @@ fn show_notification(
     target: serde_json::Value,
 ) -> Result<(), String> {
     let page = window.url().map_err(|error| error.to_string())?;
+    let click = NotificationClick {
+        origin: page.origin().ascii_serialization(),
+        target,
+    };
+    #[cfg(target_os = "macos")]
+    if shows_own_notifications() {
+        return mac_notifications::show(&title, &body, &click);
+    }
     app.notification()
         .builder()
         .title(title)
         .body(body)
-        .extra(NOTIFICATION_ORIGIN, page.origin().ascii_serialization())
-        .extra(NOTIFICATION_TARGET, target)
+        .extra(NOTIFICATION_ORIGIN, click.origin)
+        .extra(NOTIFICATION_TARGET, click.target)
         .show()
         .map_err(|error| format!("Failed to show the notification: {error}"))
 }
 
-/// What the clicked notification opens, if `page` comes from the server that
-/// raised it. A notification outlives its page, and the app may have been
-/// connected to another server since.
-fn clicked_target<'a>(performed: &'a ActionPerformed, page: &Url) -> Option<&'a serde_json::Value> {
+/// The click that `show_notification` gave to a notification of the plugin.
+fn plugin_click(performed: &ActionPerformed) -> Option<NotificationClick> {
     let extra = performed.notification()?.extra();
-    if !is_page_of(extra.get(NOTIFICATION_ORIGIN)?.as_str()?, page) {
-        return None;
-    }
-    extra.get(NOTIFICATION_TARGET)
+    Some(NotificationClick {
+        origin: extra.get(NOTIFICATION_ORIGIN)?.as_str()?.to_string(),
+        target: extra.get(NOTIFICATION_TARGET)?.clone(),
+    })
 }
 
 /// Gives a window what every window of the app needs to do for its pages,
@@ -744,19 +777,28 @@ fn page_event_script(event: &str, detail: &serde_json::Value) -> String {
 }
 
 /// A click on a notification brings the main window forward and tells its
-/// page what to open.
+/// page what to open. Returns whether the page was told.
+fn open_notification(app: &AppHandle, click: &NotificationClick) -> bool {
+    let Ok(window) = main_window(app) else {
+        return false;
+    };
+    bring_forward(&window);
+    let Ok(page) = window.url() else {
+        return false;
+    };
+    let Some(target) = click.target_for(&page) else {
+        return false;
+    };
+    window.eval(page_event_script(NOTIFICATION_OPEN_EVENT, target)).is_ok()
+}
+
 fn on_notification_action(app: &AppHandle, performed: &ActionPerformed) {
     // "tap" is the click on the notification itself.
     if performed.action_id() != "tap" {
         return;
     }
-    let Ok(window) = main_window(app) else {
-        return;
-    };
-    bring_forward(&window);
-    let page = window.url().ok();
-    if let Some(target) = page.as_ref().and_then(|page| clicked_target(performed, page)) {
-        let _ = window.eval(page_event_script(NOTIFICATION_OPEN_EVENT, target));
+    if let Some(click) = plugin_click(performed) {
+        open_notification(app, &click);
     }
 }
 
@@ -939,11 +981,18 @@ fn main() {
 
     builder
         .setup(|app| {
-            // Registered before any page loads: the plugin reports clicks only
-            // for notifications shown while a handler exists.
             let handle = app.handle().clone();
-            app.notification()
-                .on_action(move |performed| on_notification_action(&handle, performed))?;
+            if shows_own_notifications() {
+                // A program without a notification centre shows nothing that
+                // could be clicked: `show_notification` tells the page so.
+                #[cfg(target_os = "macos")]
+                let _ = mac_notifications::on_click(move |click| open_notification(&handle, click));
+            } else {
+                // Registered before any page loads: the plugin reports clicks
+                // only for notifications shown while a handler exists.
+                app.notification()
+                    .on_action(move |performed| on_notification_action(&handle, performed))?;
+            }
 
             // A packaged build opens on the start page, which connects on its
             // own. `tauri dev` opens on devUrl, the mail app's dev server,
@@ -1110,10 +1159,11 @@ mod tests {
             "accountId": "a1",
         });
         let performed = click("https://mail.example.com", &target);
+        let click = plugin_click(&performed).unwrap();
         let page = |url: &str| Url::parse(url).unwrap();
 
         assert_eq!(
-            clicked_target(&performed, &page("https://mail.example.com/?folder=inbox")),
+            click.target_for(&page("https://mail.example.com/?folder=inbox")),
             Some(&target)
         );
         for other in [
@@ -1122,7 +1172,7 @@ mod tests {
             "https://mail.example.com:8443/",
             "tauri://localhost/",
         ] {
-            assert_eq!(clicked_target(&performed, &page(other)), None, "{other}");
+            assert_eq!(click.target_for(&page(other)), None, "{other}");
         }
     }
 
@@ -1133,7 +1183,8 @@ mod tests {
         // Pages outside HTTP(S) have no origin of their own; two of them must
         // not pass for the same server.
         for origin in ["null", "", "tauri://localhost"] {
-            assert_eq!(clicked_target(&click(origin, &target), &start_page), None, "{origin:?}");
+            let click = plugin_click(&click(origin, &target)).unwrap();
+            assert_eq!(click.target_for(&start_page), None, "{origin:?}");
         }
     }
 

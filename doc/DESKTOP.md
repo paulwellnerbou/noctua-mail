@@ -15,13 +15,13 @@ The mail pages' commands (`open_detached_window`, `set_window_title`, `show_noti
 
 ## Notifications
 
-The mail app's notifications (new mail, calendar reminders) are shown by the shell as system notifications, through [`tauri-plugin-notification`](https://v2.tauri.app/plugin/notification/). The page calls `show_notification` (`lib/ui/desktopNotifications.ts`) instead of the web Notification API: the webview has that API, but answers its permission request with "denied" without asking the user (at least on macOS).
+The mail app's notifications (new mail, calendar reminders) are shown by the shell as system notifications. The page calls `show_notification` (`lib/ui/desktopNotifications.ts`) instead of the web Notification API: the webview has that API, but answers its permission request with "denied" without asking the user (at least on macOS).
 
 A click on a notification brings the main window forward and raises the DOM event `noctua:notification-open` in its page, which opens the mail the same way a click on a browser notification does. The event reaches the page only while the app is still connected to the server that raised the notification.
 
-On macOS, learning about the click has an idle cost: for every notification still in Notification Center, the notification library keeps a thread and checks twice per second whether it is still there. One pending notification costs next to nothing; five measured about 1% CPU. It ends when the notification is clicked or cleared.
+The packaged macOS app shows them itself (`src-tauri/src/mac_notifications.rs`): a notification carries what a click on it opens, and macOS reports every click to one delegate. A click therefore also opens the mail of a notification that was shown before the app was restarted, and a notification that stays in Notification Center costs nothing. A click that reaches no page, because the app is connected to another server by then, leaves the notification where it is.
 
-In dev mode on macOS the notifications are posted in the name of Terminal, since the dev binary is not an app bundle.
+Everywhere else the shell shows them through [`tauri-plugin-notification`](https://v2.tauri.app/plugin/notification/). On macOS that plugin keeps a thread for every notification still in Notification Center and asks the system twice per second whether it is still there, each time for the whole list, which is why the packaged app does not use it. Dev mode on macOS still does: the dev binary is not an app bundle and has no notification centre of its own, so the plugin posts in the name of Terminal.
 
 ## Downloads
 
