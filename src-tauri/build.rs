@@ -5,6 +5,7 @@ fn main() {
     let attributes = tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "open_detached_window",
+            "close_detached_window",
             "set_window_title",
             "show_notification",
             "reveal_download",

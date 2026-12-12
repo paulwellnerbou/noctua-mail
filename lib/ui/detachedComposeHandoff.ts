@@ -1,4 +1,5 @@
 import type { ComposeMode } from "@/app/components/mailclient/composition/composeTypes";
+import type { SentMail } from "@/app/components/mailclient/composition/sentMail";
 
 export const DETACHED_COMPOSE_HANDOFF_STORAGE_PREFIX =
   "noctua:detached-compose-handoff:";
@@ -43,6 +44,8 @@ export type DetachedComposeEvent = {
   sourceMessageId: string | null;
   mode: ComposeMode;
   createdAtMs: number;
+  /** With the outcome "sent": what the main window needs to finish the send. */
+  sentMail?: SentMail;
 };
 
 export function shouldProtectDetachedComposeWindow(input: {
@@ -75,6 +78,17 @@ function isNullableString(value: unknown): value is string | null {
 
 function isComposeMode(value: unknown): value is ComposeMode {
   return typeof value === "string" && COMPOSE_MODES.has(value as ComposeMode);
+}
+
+function isSentMail(value: unknown): value is SentMail {
+  if (typeof value !== "object" || value === null) return false;
+  const sentMail = value as Record<string, unknown>;
+  return (
+    typeof sentMail.subject === "string" &&
+    isNullableString(sentMail.sentFolderId) &&
+    (sentMail.sentMessageUid === null || typeof sentMail.sentMessageUid === "number") &&
+    isNullableString(sentMail.inviteWarning)
+  );
 }
 
 export function buildDetachedComposeHandoffStorageKey(handoffId: string) {
@@ -217,7 +231,8 @@ export function parseDetachedComposeEvent(rawValue: string | null): DetachedComp
       !isNullableString(parsed.sourceMessageId) ||
       !isComposeMode(parsed.mode) ||
       typeof parsed.createdAtMs !== "number" ||
-      !Number.isFinite(parsed.createdAtMs)
+      !Number.isFinite(parsed.createdAtMs) ||
+      (parsed.sentMail !== undefined && !isSentMail(parsed.sentMail))
     ) {
       return null;
     }
@@ -231,9 +246,10 @@ export function notifyDetachedComposeOutcome(
   handoffId: string,
   handoff: Extract<DetachedComposeHandoff, { status: "ready" }>,
   outcome: DetachedComposeOutcome,
-  draftId: string | null
+  draftId: string | null,
+  sentMail?: SentMail
 ) {
-  writeDetachedComposeEvent(handoffId, handoff, outcome, draftId);
+  writeDetachedComposeEvent(handoffId, handoff, outcome, draftId, sentMail);
   removeDetachedComposeHandoff(handoffId);
 }
 
@@ -249,7 +265,8 @@ function writeDetachedComposeEvent(
   handoffId: string,
   handoff: Extract<DetachedComposeHandoff, { status: "ready" }>,
   outcome: DetachedComposeEventOutcome,
-  draftId: string | null
+  draftId: string | null,
+  sentMail?: SentMail
 ) {
   const event: DetachedComposeEvent = {
     version: 1,
@@ -260,7 +277,8 @@ function writeDetachedComposeEvent(
     draftId,
     sourceMessageId: handoff.sourceMessageId,
     mode: handoff.mode,
-    createdAtMs: Date.now()
+    createdAtMs: Date.now(),
+    sentMail
   };
   try {
     window.localStorage.setItem(DETACHED_COMPOSE_EVENT_STORAGE_KEY, JSON.stringify(event));

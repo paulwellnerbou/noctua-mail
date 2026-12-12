@@ -40,6 +40,7 @@ import ComposeOrchestrator, {
   type ComposeOrchestratorHandle
 } from "./mailclient/composition/ComposeOrchestrator";
 import type { ComposeMode } from "./mailclient/composition/composeTypes";
+import { getSentMailNotices, syncSentMail } from "./mailclient/composition/sentMail";
 import { parseMailto } from "@/lib/mailto";
 import { onDesktopMailLink } from "@/lib/ui/desktopMailLinks";
 import { saveFile } from "@/lib/ui/saveFile";
@@ -5205,7 +5206,10 @@ export default function MailClient({
     const handleDetachedComposeEvent = (event: StorageEvent) => {
       if (event.key !== DETACHED_COMPOSE_EVENT_STORAGE_KEY) return;
       const payload = parseDetachedComposeEvent(event.newValue);
-      if (!payload || payload.accountId !== activeAccountId) return;
+      if (!payload) return;
+      const { sentMail } = payload;
+      if (sentMail) getSentMailNotices(sentMail).forEach(pushNotice);
+      if (payload.accountId !== activeAccountId) return;
       const affectedIds = [payload.draftId, payload.sourceMessageId].filter(
         (messageId): messageId is string => Boolean(messageId)
       );
@@ -5218,12 +5222,26 @@ export default function MailClient({
         setViewMessage(null);
         setActiveMessageId("");
       }
-      void refreshFolders();
-      void refreshMailboxDataRef.current();
+      const refresh = () => {
+        void refreshFolders();
+        void refreshMailboxDataRef.current();
+      };
+      refresh();
+      if (sentMail) {
+        void syncSentMail(payload.accountId, sentMail, syncFolderWithBackgroundRef.current).then(refresh);
+      }
     };
     window.addEventListener("storage", handleDetachedComposeEvent);
     return () => window.removeEventListener("storage", handleDetachedComposeEvent);
-  }, [activeAccountId, activeMessageId, evictMessageCaches, refreshFolders, viewMessage?.id]);
+  }, [
+    activeAccountId,
+    activeMessageId,
+    evictMessageCaches,
+    pushNotice,
+    refreshFolders,
+    syncFolderWithBackgroundRef,
+    viewMessage?.id
+  ]);
   // Auto-repair empty folders: if a folder shows no messages after loading,
   // check if raw messages exist in DB (threading issue → recompute) or not (missing → sync).
   useEffect(() => {

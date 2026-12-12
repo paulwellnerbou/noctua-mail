@@ -5,7 +5,6 @@ import { Text } from "@radix-ui/themes";
 import { AccountDateFormatProvider } from "@/app/components/AccountDateFormatContext";
 import InAppNoticeStack, { type InAppNotice } from "@/app/components/mailclient/InAppNoticeStack";
 import {
-  buildAccountApiPath,
   buildAccountComposeRecipientsPath,
   buildAccountFoldersPath,
   buildAccountMessageActionPath,
@@ -16,7 +15,6 @@ import type { Account, Folder, Message, RecipientSuggestion } from "@/lib/data";
 import { stripHtmlToText } from "@/lib/html";
 import { getRecipientInputToken, replaceLastRecipientToken } from "@/lib/recipientLists";
 import { findSentFolder as findSentFolderFromFolders } from "@/lib/specialFolders";
-import type { SyncMode } from "@/lib/syncPolicy";
 import {
   notifyDetachedComposeOutcome,
   notifyDetachedComposeUpdated,
@@ -33,6 +31,7 @@ import ComposeOrchestrator, {
   type ComposeMirror,
   type ComposeOrchestratorHandle
 } from "./ComposeOrchestrator";
+import type { SentMail } from "./sentMail";
 
 type ReadyHandoff = Extract<DetachedComposeHandoff, { status: "ready" }>;
 
@@ -269,10 +268,11 @@ export default function DetachedComposeWindowClient({
 
   const finishDetachedCompose = useCallback((
     outcome: DetachedComposeOutcome,
-    draftId: string | null
+    draftId: string | null,
+    sentMail?: SentMail
   ) => {
     completedRef.current = true;
-    notifyDetachedComposeOutcome(handoffId, handoff, outcome, draftId);
+    notifyDetachedComposeOutcome(handoffId, handoff, outcome, draftId, sentMail);
   }, [handoff, handoffId]);
 
   const loadRecipientOptions = useCallback(async (query: string, signal: AbortSignal) => {
@@ -310,50 +310,8 @@ export default function DetachedComposeWindowClient({
     }
   }, [apiFetch, handoff.accountId, readErrorMessage, reportError]);
 
-  const syncFolderWithBackgroundRef = useRef(async (
-    folderId: string,
-    _allowRefresh?: boolean,
-    mode?: SyncMode,
-    options?: { backfillUids?: number[] }
-  ) => {
-    try {
-      const startResponse = await apiFetch(buildAccountApiPath(handoff.accountId, "/sync"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          folderId,
-          mode,
-          fullSync: mode === "full",
-          backfillUids: options?.backfillUids
-        })
-      });
-      if (!startResponse.ok) return;
-      const startData = (await startResponse.json().catch(() => null)) as
-        | { jobId?: string }
-        | null;
-      const jobId = startData?.jobId?.trim();
-      if (!jobId) return;
-      const startedAt = Date.now();
-      while (Date.now() - startedAt < 60_000) {
-        const statusResponse = await apiFetch(
-          buildAccountApiPath(
-            handoff.accountId,
-            `/sync/status?jobId=${encodeURIComponent(jobId)}`
-          ),
-          { cache: "no-store" }
-        );
-        if (!statusResponse.ok) return;
-        const statusData = (await statusResponse.json().catch(() => null)) as
-          | { job?: { status?: "queued" | "running" | "done" | "failed" } }
-          | null;
-        if (statusData?.job?.status === "done" || statusData?.job?.status === "failed") return;
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
-      }
-    } catch {
-      // Sending already succeeded; the main window also refreshes after the
-      // completion event, so a failed best-effort Sent sync is non-fatal.
-    }
-  });
+  // The main window brings in the sent mail once this window has closed.
+  const syncFolderWithBackgroundRef = useRef(async () => {});
 
   const messageById = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),

@@ -17,7 +17,7 @@ import { formatMessageHtmlPageTitle, formatMessagePageTitle } from "@/lib/appBra
 import { useWindowTitle } from "@/lib/ui/windowTitle";
 import { notifyDetachedMessageDeleted } from "@/lib/ui/detachedMessageEvents";
 import { getImapFlagBadges, hasHtmlContent } from "@/lib/ui/messageView";
-import { openDetachedWindow } from "@/lib/ui/openDetachedWindow";
+import { closeDetachedWindow, openDetachedWindow } from "@/lib/ui/openDetachedWindow";
 import { saveFile } from "@/lib/ui/saveFile";
 import InAppNoticeStack from "@/app/components/mailclient/InAppNoticeStack";
 import { useDesktopDownloadNotices } from "@/app/components/mailclient/useDesktopDownloadNotices";
@@ -234,7 +234,7 @@ export default function MessageWindowPage() {
           messageId: data.messageId ?? target.id,
           trashFolderId: data.trashFolderId ?? null
         });
-        window.close();
+        closeDetachedWindow();
       } catch {
         setActionError("Failed to delete message.");
       } finally {

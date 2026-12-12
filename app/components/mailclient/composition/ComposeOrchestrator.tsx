@@ -26,6 +26,7 @@ import {
 } from "@/lib/accountApiPaths";
 import { hasHtmlContent } from "@/lib/ui/messageView";
 import { useSyncedRef } from "@/lib/ui/latestRef";
+import type { NoticeInput } from "../types";
 import { createRandomId } from "../utils/clientHelpers";
 import {
   removeDetachedComposeHandoff,
@@ -33,10 +34,8 @@ import {
   writeDetachedComposeHandoff,
   type DetachedComposeOutcome
 } from "@/lib/ui/detachedComposeHandoff";
-import { openDetachedWindowConfirmed } from "@/lib/ui/openDetachedWindow";
+import { closeDetachedWindow, openDetachedWindowConfirmed } from "@/lib/ui/openDetachedWindow";
 import { formatComposePageTitle } from "@/lib/appBranding";
-import { decidePostSendSentSync, type SyncMode } from "@/lib/syncPolicy";
-import { logSyncPolicyCall } from "@/lib/syncPolicyLogging";
 import { buildSendPayload } from "./buildSendPayload";
 import ComposeInlineCard from "./ComposeInlineCard";
 import ComposeMessageField from "./ComposeMessageField";
@@ -57,7 +56,8 @@ import { useComposeState } from "./useComposeState";
 import { useComposeTranslation } from "./useComposeTranslation";
 import { focusFirstComposeField, useComposeViewEffects } from "./useComposeViewEffects";
 import { useDraftManager } from "./useDraftManager";
-import type { ComposeMode } from "./composeTypes";
+import { getSentMailNotices, syncSentMail, type SentMail } from "./sentMail";
+import type { ComposeMode, SyncFolderWithBackground } from "./composeTypes";
 
 const ATTACHMENT_LOAD_BLOCK_MESSAGE = {
   loading: "Attachments are still loading. Try again in a moment.",
@@ -68,28 +68,6 @@ type Signature = {
   id: string;
   name: string;
   body: string;
-};
-
-type SyncFolderWithBackground = (
-  folderId: string,
-  allowRefresh?: boolean,
-  mode?: SyncMode,
-  options?: {
-    backfillUids?: number[];
-    fullSyncReason?: string;
-    triggerId?: string;
-    [key: string]: unknown;
-  }
-) => Promise<unknown> | unknown;
-
-type PushNoticeInput = {
-  type: "info" | "success" | "warning" | "error";
-  icon?: "mail";
-  title: string;
-  description?: string;
-  messageId?: string;
-  ids?: string[];
-  durationMs?: number;
 };
 
 export type ComposeOpenPrefill = {
@@ -165,7 +143,7 @@ export type ComposeOrchestratorProps = {
   refreshMailboxData: () => Promise<unknown>;
 
   // Send-path collaborators
-  pushNotice: (input: PushNoticeInput) => void;
+  pushNotice: (input: NoticeInput) => void;
   evictThreadCache: (threadId: string) => void;
   updateFlagState: (
     message: Message,
@@ -239,7 +217,8 @@ export type ComposeOrchestratorProps = {
   /** Called synchronously before a detached window closes successfully. */
   onDetachedComposeOutcome?: (
     outcome: DetachedComposeOutcome,
-    draftId: string | null
+    draftId: string | null,
+    sentMail?: SentMail
   ) => void;
 
   /** How long a mail that is handed over waits for its save, on top of the time its upload may take. */
@@ -759,7 +738,7 @@ function ComposeOrchestratorImpl(
       const discarded = await handleDiscardDraft();
       if (discarded && detachedWindow) {
         onDetachedComposeOutcome?.("discarded", discardedDraftId);
-        window.close();
+        closeDetachedWindow();
       }
     } finally {
       discardingDraftRequestRef.current = false;
@@ -893,7 +872,7 @@ function ComposeOrchestratorImpl(
       }
       cancelDraftAutoSave();
       onDetachedComposeOutcome?.("saved", saved.draftId);
-      window.close();
+      closeDetachedWindow();
     } catch {
       closingDetachedComposeRef.current = false;
       setDetachingCompose(false);
@@ -1026,8 +1005,12 @@ function ComposeOrchestratorImpl(
             // ignore draft cleanup errors
           }
         }
-        resetAfterSend();
-        sendHoldsOpenMailRef.current = false;
+        // A detached window keeps its mail until it closes: without it the
+        // window would be empty.
+        if (!detachedWindow) {
+          resetAfterSend();
+          sendHoldsOpenMailRef.current = false;
+        }
         if (
           (composeMode === "reply" || composeMode === "replyAll") &&
           composeReplyMessage
@@ -1039,35 +1022,23 @@ function ComposeOrchestratorImpl(
         }
         const sentFolder =
           accountFolders.find((folder) => folder.id === sendResult?.sentFolderId) ?? findSentFolder();
-        const sentSyncDecision = decidePostSendSentSync({
-          sentFolderId: sentFolder?.id ?? null
-        });
-        const sentSyncTriggerId = logSyncPolicyCall({
-          caller: "post-send-sent-refresh",
-          policy: "decidePostSendSentSync",
-          accountId: activeAccountId,
-          folderId: sentFolder?.id ?? null,
-          input: {
-            sentFolderId: sentFolder?.id ?? null
-          },
-          decision: sentSyncDecision
-        });
-        if (sentSyncDecision.kind === "folder") {
-          const sentMessageUid =
+        const sentMail: SentMail = {
+          subject: composeSubject,
+          sentFolderId: sentFolder?.id ?? null,
+          sentMessageUid:
             typeof sendResult?.sentMessageUid === "number" && Number.isFinite(sendResult.sentMessageUid)
               ? sendResult.sentMessageUid
-              : null;
-          await syncFolderWithBackgroundRef.current?.(
-            sentSyncDecision.folderId,
-            false,
-            sentMessageUid !== null ? "new" : sentSyncDecision.mode,
-            {
-              backfillUids: sentMessageUid !== null ? [sentMessageUid] : undefined,
-              fullSyncReason: sentSyncDecision.reason,
-              triggerId: sentSyncTriggerId
-            }
-          );
+              : null,
+          inviteWarning: sendResult?.inviteWarning ?? null
+        };
+        if (detachedWindow) {
+          // The main window does the rest, so that this one can close at once.
+          onDetachedComposeOutcome?.("sent", sentDraftId, sentMail);
+          resetAfterSend();
+          closeDetachedWindow();
+          return;
         }
+        await syncSentMail(activeAccountId, sentMail, syncFolderWithBackgroundRef.current);
         await refreshFolders();
         if (sentFolder && activeFolderId === sentFolder.id && searchScope === "folder") {
           await refreshMailboxData();
@@ -1079,22 +1050,7 @@ function ComposeOrchestratorImpl(
           await refreshMailboxData();
         }
         clearRecipientSuggestionCache(activeAccountId);
-        pushNotice({
-          type: "success",
-          title: "Email sent.",
-          description: composeSubject.trim() ? composeSubject.trim().slice(0, 180) : undefined
-        });
-        if (sendResult?.inviteWarning) {
-          pushNotice({
-            type: "warning",
-            title: "Invitation email sent",
-            description: sendResult.inviteWarning
-          });
-        }
-        if (detachedWindow) {
-          onDetachedComposeOutcome?.("sent", sentDraftId);
-          window.close();
-        }
+        getSentMailNotices(sentMail).forEach(pushNotice);
       } else {
         reportError(await readErrorMessage(res));
       }

@@ -11,7 +11,13 @@ On first launch the packaged app shows a start page (`src-tauri/start-page/`) th
 
 The choice is saved as `connection.json` in the app's config directory and can be changed later via **Connection…** in the application menu (the **File** menu on Windows and Linux). On later launches the start page opens the saved connection by itself; if that fails, it says why and asks again.
 
-The mail pages' commands (`open_detached_window`, `set_window_title`, `show_notification`, `reveal_download`) are granted to the origin the app is connected to and to nothing else; only the start page may read or change the connection.
+The mail pages' commands (`open_detached_window`, `close_detached_window`, `set_window_title`, `show_notification`, `reveal_download`) are granted to the origin the app is connected to and to nothing else; only the start page may read or change the connection.
+
+## Windows
+
+The mail app shows a message, a composer or the calendar in a window of its own. The webview cannot open or close such a window by itself, so the page asks the shell for both (`lib/ui/openDetachedWindow.ts`).
+
+A composer closes its window as soon as its mail is sent. The main window then reports the mail as sent and brings it into the Sent folder, in the desktop app as well as in a browser.
 
 ## Notifications
 
