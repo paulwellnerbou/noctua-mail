@@ -480,10 +480,10 @@ fn start_local_server(app: &AppHandle) -> Result<Url, String> {
     Ok(Url::parse(&format!("http://127.0.0.1:{port}/")).expect("the local server URL is valid"))
 }
 
-/// Lets the mail pages served from `base` open windows and links, set their
-/// titles, show notifications and show their downloads in the file manager.
-/// They are not bundled with the app, and Tauri refuses commands from such
-/// pages unless a capability names their origin.
+/// Lets the mail pages served from `base` open and close windows, open links,
+/// set their titles, show notifications and show their downloads in the file
+/// manager. They are not bundled with the app, and Tauri refuses commands from
+/// such pages unless a capability names their origin.
 fn allow_mail_page_commands(app: &AppHandle, base: &Url) -> tauri::Result<()> {
     let origin = base.origin().ascii_serialization();
     let state = app.state::<ShellState>();
@@ -498,6 +498,7 @@ fn allow_mail_page_commands(app: &AppHandle, base: &Url) -> tauri::Result<()> {
             .local(tauri::is_dev())
             .windows([MAIN_WINDOW, "noctua-popup-*"])
             .permission("allow-open-detached-window")
+            .permission("allow-close-detached-window")
             .permission("allow-set-window-title")
             .permission("allow-show-notification")
             .permission("allow-reveal-download")
@@ -593,6 +594,16 @@ fn open_detached_window(
         .map_err(|e| format!("Failed to open window: {e}"))?;
 
     Ok(())
+}
+
+/// Closes the calling window if it is a detached one (used instead of
+/// window.close, which ends the page at most and leaves its window open).
+#[tauri::command]
+fn close_detached_window(window: WebviewWindow) -> Result<(), String> {
+    if window.label() == MAIN_WINDOW {
+        return Err("The main window is not a detached window.".to_string());
+    }
+    window.close().map_err(|e| format!("Failed to close window: {e}"))
 }
 
 /// Retitles the calling window. Tauri window titles are independent of
@@ -963,6 +974,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             open_detached_window,
+            close_detached_window,
             set_window_title,
             show_notification,
             reveal_download,

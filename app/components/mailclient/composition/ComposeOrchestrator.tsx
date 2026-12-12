@@ -26,6 +26,7 @@ import {
 } from "@/lib/accountApiPaths";
 import { hasHtmlContent } from "@/lib/ui/messageView";
 import { useSyncedRef } from "@/lib/ui/latestRef";
+import type { NoticeInput } from "../types";
 import { createRandomId } from "../utils/clientHelpers";
 import {
   removeDetachedComposeHandoff,
@@ -33,7 +34,7 @@ import {
   writeDetachedComposeHandoff,
   type DetachedComposeOutcome
 } from "@/lib/ui/detachedComposeHandoff";
-import { openDetachedWindowConfirmed } from "@/lib/ui/openDetachedWindow";
+import { closeDetachedWindow, openDetachedWindowConfirmed } from "@/lib/ui/openDetachedWindow";
 import { formatComposePageTitle } from "@/lib/appBranding";
 import { decidePostSendSentSync, type SyncMode } from "@/lib/syncPolicy";
 import { logSyncPolicyCall } from "@/lib/syncPolicyLogging";
@@ -81,16 +82,6 @@ type SyncFolderWithBackground = (
     [key: string]: unknown;
   }
 ) => Promise<unknown> | unknown;
-
-type PushNoticeInput = {
-  type: "info" | "success" | "warning" | "error";
-  icon?: "mail";
-  title: string;
-  description?: string;
-  messageId?: string;
-  ids?: string[];
-  durationMs?: number;
-};
 
 export type ComposeOpenPrefill = {
   to?: string;
@@ -165,7 +156,7 @@ export type ComposeOrchestratorProps = {
   refreshMailboxData: () => Promise<unknown>;
 
   // Send-path collaborators
-  pushNotice: (input: PushNoticeInput) => void;
+  pushNotice: (input: NoticeInput) => void;
   evictThreadCache: (threadId: string) => void;
   updateFlagState: (
     message: Message,
@@ -239,7 +230,9 @@ export type ComposeOrchestratorProps = {
   /** Called synchronously before a detached window closes successfully. */
   onDetachedComposeOutcome?: (
     outcome: DetachedComposeOutcome,
-    draftId: string | null
+    draftId: string | null,
+    /** For the main window to show: this one closes. */
+    notices?: NoticeInput[]
   ) => void;
 
   /** How long a mail that is handed over waits for its save, on top of the time its upload may take. */
@@ -759,7 +752,7 @@ function ComposeOrchestratorImpl(
       const discarded = await handleDiscardDraft();
       if (discarded && detachedWindow) {
         onDetachedComposeOutcome?.("discarded", discardedDraftId);
-        window.close();
+        closeDetachedWindow();
       }
     } finally {
       discardingDraftRequestRef.current = false;
@@ -893,7 +886,7 @@ function ComposeOrchestratorImpl(
       }
       cancelDraftAutoSave();
       onDetachedComposeOutcome?.("saved", saved.draftId);
-      window.close();
+      closeDetachedWindow();
     } catch {
       closingDetachedComposeRef.current = false;
       setDetachingCompose(false);
@@ -1026,8 +1019,12 @@ function ComposeOrchestratorImpl(
             // ignore draft cleanup errors
           }
         }
-        resetAfterSend();
-        sendHoldsOpenMailRef.current = false;
+        // A detached window keeps its mail until it closes: without it the
+        // window would be empty.
+        if (!detachedWindow) {
+          resetAfterSend();
+          sendHoldsOpenMailRef.current = false;
+        }
         if (
           (composeMode === "reply" || composeMode === "replyAll") &&
           composeReplyMessage
@@ -1068,6 +1065,26 @@ function ComposeOrchestratorImpl(
             }
           );
         }
+        const notices: NoticeInput[] = [
+          {
+            type: "success",
+            title: "Email sent.",
+            description: composeSubject.trim() ? composeSubject.trim().slice(0, 180) : undefined
+          }
+        ];
+        if (sendResult?.inviteWarning) {
+          notices.push({
+            type: "warning",
+            title: "Invitation email sent",
+            description: sendResult.inviteWarning
+          });
+        }
+        if (detachedWindow) {
+          onDetachedComposeOutcome?.("sent", sentDraftId, notices);
+          resetAfterSend();
+          closeDetachedWindow();
+          return;
+        }
         await refreshFolders();
         if (sentFolder && activeFolderId === sentFolder.id && searchScope === "folder") {
           await refreshMailboxData();
@@ -1079,22 +1096,7 @@ function ComposeOrchestratorImpl(
           await refreshMailboxData();
         }
         clearRecipientSuggestionCache(activeAccountId);
-        pushNotice({
-          type: "success",
-          title: "Email sent.",
-          description: composeSubject.trim() ? composeSubject.trim().slice(0, 180) : undefined
-        });
-        if (sendResult?.inviteWarning) {
-          pushNotice({
-            type: "warning",
-            title: "Invitation email sent",
-            description: sendResult.inviteWarning
-          });
-        }
-        if (detachedWindow) {
-          onDetachedComposeOutcome?.("sent", sentDraftId);
-          window.close();
-        }
+        notices.forEach((notice) => pushNotice(notice));
       } else {
         reportError(await readErrorMessage(res));
       }

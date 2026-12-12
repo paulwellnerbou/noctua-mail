@@ -1,6 +1,6 @@
 // Runs only under `bun run test:dom`, which preloads lib/testSetupDom.ts to
 // register happy-dom before any component module loads.
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, mock } from "bun:test";
 import React from "react";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
@@ -24,6 +24,7 @@ type RenderComposeOptions = {
   accountSignatures?: Array<{ id: string; name: string; body: string }>;
   holdDraftSaves?: boolean;
   detachedWindow?: boolean;
+  onDetachedComposeOutcome?: React.ComponentProps<typeof ComposeOrchestrator>["onDetachedComposeOutcome"];
   showComposeInline?: boolean;
   showComposeModal?: boolean;
   handoffSaveLimitMs?: number;
@@ -103,6 +104,9 @@ async function switchComposeTab(root: HTMLElement, tab: ComposeTabName) {
 
 const composeTextBody = (root: HTMLElement) =>
   root.querySelector<HTMLTextAreaElement>("#compose-text-body");
+
+const subjectField = (view: ReturnType<typeof renderCompose>["view"]) =>
+  view.baseElement.querySelector<HTMLInputElement>("#compose-modal-subject");
 
 /**
  * Renders the real ComposeOrchestrator with stub collaborators. Everything the
@@ -188,6 +192,7 @@ function renderCompose(options: RenderComposeOptions = {}) {
     showComposeModal: options.showComposeModal ?? true,
     showComposeMinimized: false,
     detachedWindow: options.detachedWindow ?? false,
+    onDetachedComposeOutcome: options.onDetachedComposeOutcome,
     handoffSaveLimitMs: options.handoffSaveLimitMs
   } as unknown as React.ComponentProps<typeof ComposeOrchestrator>;
 
@@ -454,6 +459,72 @@ describe("detached compose semantics", () => {
   });
 });
 
+describe("sending from a detached window", () => {
+  it("keeps the mail in view until the window closes, and leaves the notice to the main window", async () => {
+    const closed = mock(() => {});
+    const originalClose = window.close;
+    window.close = closed;
+    try {
+      const flagUpdated = deferred<void>();
+      const notices: NoticeInput[] = [];
+      const outcomes: unknown[][] = [];
+      let folderRefreshes = 0;
+      let composeOpen = false;
+      const { view, handleRef, sendButton, countSmtpSends } = renderCompose({
+        detachedWindow: true,
+        updateKeywordFlag: () => flagUpdated.promise,
+        pushNotice: (notice) => notices.push(notice),
+        refreshFolders: async () => {
+          folderRefreshes += 1;
+        },
+        onComposeMirrorChange: (mirror) => {
+          composeOpen = mirror.composeOpen;
+        },
+        onDetachedComposeOutcome: (...outcome) => outcomes.push(outcome),
+        smtpResponse: () =>
+          jsonResponse({ ok: true, sentFolderId: null, sentMessageUid: 7, inviteWarning: "Not saved" })
+      });
+      const source = sourceMessage();
+      await act(async () => {
+        await handleRef.current?.openDetachedCompose(
+          draftMessage({ subject: "Fwd: Original", xForwardedMessageId: source.messageId }),
+          { mode: "forward", sourceMessage: source }
+        );
+      });
+      await act(async () => {
+        fireEvent.click(sendButton()!);
+      });
+
+      await waitFor(() => expect(countSmtpSends()).toBe(1));
+      expect(subjectField(view)?.value).toBe("Fwd: Original");
+      expect(composeOpen).toBe(true);
+      expect(sendButton()?.textContent?.trim()).toBe("Sending...");
+      expect(closed).not.toHaveBeenCalled();
+
+      await act(async () => {
+        flagUpdated.resolve();
+      });
+      await waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
+      expect(outcomes).toEqual([
+        [
+          "sent",
+          "draft-open",
+          [
+            { type: "success", title: "Email sent.", description: "Fwd: Original" },
+            { type: "warning", title: "Invitation email sent", description: "Not saved" }
+          ]
+        ]
+      ]);
+      expect(notices).toEqual([]);
+      expect(folderRefreshes).toBe(0);
+      expect(composeOpen).toBe(false);
+    } finally {
+      window.close = originalClose;
+      cleanup();
+    }
+  });
+});
+
 describe("forwarding a mail with a large attachment", () => {
   const source = sourceMessage({
     id: "source-big",
@@ -597,9 +668,6 @@ describe("forwarding a mail with a large attachment", () => {
 });
 
 describe("starting a mail while another is being written", () => {
-  const subjectField = (view: ReturnType<typeof renderCompose>["view"]) =>
-    view.baseElement.querySelector<HTMLInputElement>("#compose-modal-subject");
-
   // Its text is still to be fetched when a reply to it is started.
   const unloadedSource = sourceMessage({
     id: "source-unloaded",

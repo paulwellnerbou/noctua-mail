@@ -137,3 +137,17 @@ export function openDetachedWindowConfirmed(
     window: openedWindow
   });
 }
+
+/**
+ * Closes the detached window this page is shown in. The webviews of the
+ * desktop shell leave the window open on `window.close()`.
+ */
+export function closeDetachedWindow() {
+  if (!isDesktopShell()) {
+    window.close();
+    return;
+  }
+  invokeDesktopCommand("close_detached_window").catch((err) => {
+    console.error("[noctua] close_detached_window failed:", err);
+  });
+}

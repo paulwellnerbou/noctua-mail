@@ -1,4 +1,5 @@
 import type { ComposeMode } from "@/app/components/mailclient/composition/composeTypes";
+import type { NoticeInput } from "@/app/components/mailclient/types";
 
 export const DETACHED_COMPOSE_HANDOFF_STORAGE_PREFIX =
   "noctua:detached-compose-handoff:";
@@ -33,7 +34,14 @@ export type DetachedComposeHandoff =
 export type DetachedComposeOutcome = "saved" | "sent" | "discarded";
 export type DetachedComposeEventOutcome = DetachedComposeOutcome | "updated";
 
-export type DetachedComposeEvent = {
+/** What a composer window leaves to the main window when it closes. */
+export type DetachedComposeRemainder = {
+  notices?: NoticeInput[];
+  /** The job that brings a sent mail into the Sent folder. */
+  syncJobId?: string;
+};
+
+export type DetachedComposeEvent = DetachedComposeRemainder & {
   version: 1;
   eventId: string;
   handoffId: string;
@@ -75,6 +83,18 @@ function isNullableString(value: unknown): value is string | null {
 
 function isComposeMode(value: unknown): value is ComposeMode {
   return typeof value === "string" && COMPOSE_MODES.has(value as ComposeMode);
+}
+
+const NOTICE_TYPES = new Set<NoticeInput["type"]>(["info", "success", "warning", "error"]);
+
+function isNotice(value: unknown): value is NoticeInput {
+  if (typeof value !== "object" || value === null) return false;
+  const notice = value as Record<string, unknown>;
+  return (
+    NOTICE_TYPES.has(notice.type as NoticeInput["type"]) &&
+    typeof notice.title === "string" &&
+    (notice.description === undefined || typeof notice.description === "string")
+  );
 }
 
 export function buildDetachedComposeHandoffStorageKey(handoffId: string) {
@@ -217,7 +237,10 @@ export function parseDetachedComposeEvent(rawValue: string | null): DetachedComp
       !isNullableString(parsed.sourceMessageId) ||
       !isComposeMode(parsed.mode) ||
       typeof parsed.createdAtMs !== "number" ||
-      !Number.isFinite(parsed.createdAtMs)
+      !Number.isFinite(parsed.createdAtMs) ||
+      (parsed.notices !== undefined &&
+        !(Array.isArray(parsed.notices) && parsed.notices.every(isNotice))) ||
+      (parsed.syncJobId !== undefined && typeof parsed.syncJobId !== "string")
     ) {
       return null;
     }
@@ -231,9 +254,10 @@ export function notifyDetachedComposeOutcome(
   handoffId: string,
   handoff: Extract<DetachedComposeHandoff, { status: "ready" }>,
   outcome: DetachedComposeOutcome,
-  draftId: string | null
+  draftId: string | null,
+  remainder?: DetachedComposeRemainder
 ) {
-  writeDetachedComposeEvent(handoffId, handoff, outcome, draftId);
+  writeDetachedComposeEvent(handoffId, handoff, outcome, draftId, remainder);
   removeDetachedComposeHandoff(handoffId);
 }
 
@@ -249,9 +273,11 @@ function writeDetachedComposeEvent(
   handoffId: string,
   handoff: Extract<DetachedComposeHandoff, { status: "ready" }>,
   outcome: DetachedComposeEventOutcome,
-  draftId: string | null
+  draftId: string | null,
+  remainder?: DetachedComposeRemainder
 ) {
   const event: DetachedComposeEvent = {
+    ...remainder,
     version: 1,
     eventId: window.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
     handoffId,

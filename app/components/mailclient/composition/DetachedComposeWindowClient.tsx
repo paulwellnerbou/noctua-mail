@@ -67,6 +67,8 @@ export default function DetachedComposeWindowClient({
   const composeHandleRef = useRef<ComposeOrchestratorHandle | null>(null);
   const openedRef = useRef(false);
   const completedRef = useRef(false);
+  const sentSyncJobIdRef = useRef<string | null>(null);
+  const flagErrorRef = useRef<string | null>(null);
   const recipientCacheRef = useRef<RecipientSuggestion[] | null>(null);
   const [account, setAccount] = useState<Account | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -269,10 +271,17 @@ export default function DetachedComposeWindowClient({
 
   const finishDetachedCompose = useCallback((
     outcome: DetachedComposeOutcome,
-    draftId: string | null
+    draftId: string | null,
+    notices: NoticeInput[] = []
   ) => {
     completedRef.current = true;
-    notifyDetachedComposeOutcome(handoffId, handoff, outcome, draftId);
+    const flagNotices: NoticeInput[] = flagErrorRef.current
+      ? [{ type: "warning", title: "Original message not marked", description: flagErrorRef.current }]
+      : [];
+    notifyDetachedComposeOutcome(handoffId, handoff, outcome, draftId, {
+      notices: [...notices, ...flagNotices],
+      syncJobId: sentSyncJobIdRef.current ?? undefined
+    });
   }, [handoff, handoffId]);
 
   const loadRecipientOptions = useCallback(async (query: string, signal: AbortSignal) => {
@@ -304,12 +313,14 @@ export default function DetachedComposeWindowClient({
           body: JSON.stringify(payload)
         }
       );
-      if (!response.ok) reportError(await readErrorMessage(response));
+      if (!response.ok) flagErrorRef.current = await readErrorMessage(response);
     } catch {
-      reportError("The message was sent, but its reply or forward flag could not be updated.");
+      flagErrorRef.current = "Its reply or forward flag could not be updated.";
     }
-  }, [apiFetch, handoff.accountId, readErrorMessage, reportError]);
+  }, [apiFetch, handoff.accountId, readErrorMessage]);
 
+  // Starts the sync and leaves the wait for it to the main window. The server
+  // runs it to the end even if no main window shows this account.
   const syncFolderWithBackgroundRef = useRef(async (
     folderId: string,
     _allowRefresh?: boolean,
@@ -331,27 +342,9 @@ export default function DetachedComposeWindowClient({
       const startData = (await startResponse.json().catch(() => null)) as
         | { jobId?: string }
         | null;
-      const jobId = startData?.jobId?.trim();
-      if (!jobId) return;
-      const startedAt = Date.now();
-      while (Date.now() - startedAt < 60_000) {
-        const statusResponse = await apiFetch(
-          buildAccountApiPath(
-            handoff.accountId,
-            `/sync/status?jobId=${encodeURIComponent(jobId)}`
-          ),
-          { cache: "no-store" }
-        );
-        if (!statusResponse.ok) return;
-        const statusData = (await statusResponse.json().catch(() => null)) as
-          | { job?: { status?: "queued" | "running" | "done" | "failed" } }
-          | null;
-        if (statusData?.job?.status === "done" || statusData?.job?.status === "failed") return;
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
-      }
+      sentSyncJobIdRef.current = startData?.jobId?.trim() || null;
     } catch {
-      // Sending already succeeded; the main window also refreshes after the
-      // completion event, so a failed best-effort Sent sync is non-fatal.
+      // The mail is sent; whatever syncs the Sent folder next brings it in.
     }
   });
 
