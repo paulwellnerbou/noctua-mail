@@ -40,7 +40,6 @@ import ComposeOrchestrator, {
   type ComposeOrchestratorHandle
 } from "./mailclient/composition/ComposeOrchestrator";
 import type { ComposeMode } from "./mailclient/composition/composeTypes";
-import { getSentMailNotices, syncSentMail } from "./mailclient/composition/sentMail";
 import { parseMailto } from "@/lib/mailto";
 import { onDesktopMailLink } from "@/lib/ui/desktopMailLinks";
 import { saveFile } from "@/lib/ui/saveFile";
@@ -155,10 +154,7 @@ import {
   DETACHED_MESSAGE_DELETE_EVENT_STORAGE_KEY,
   parseDetachedMessageDeleteEvent
 } from "@/lib/ui/detachedMessageEvents";
-import {
-  DETACHED_COMPOSE_EVENT_STORAGE_KEY,
-  parseDetachedComposeEvent
-} from "@/lib/ui/detachedComposeHandoff";
+import { useDetachedComposeEvents } from "./mailclient/useDetachedComposeEvents";
 import { getImapFlagBadges, hasHtmlContent } from "@/lib/ui/messageView";
 import {
   SEARCH_BADGE_ORDER,
@@ -844,6 +840,7 @@ export default function MailClient({
     seedNotificationDedupKeys,
     syncAccount,
     runSyncJob,
+    waitForSyncJob,
     recomputeThreads,
     recomputeCategories
   } = useSyncController({
@@ -5202,46 +5199,28 @@ export default function MailClient({
     };
   }, [activeAccountId, activeMessageId, evictMessageCaches, refreshFolders, viewMessage?.id]);
 
-  useEffect(() => {
-    const handleDetachedComposeEvent = (event: StorageEvent) => {
-      if (event.key !== DETACHED_COMPOSE_EVENT_STORAGE_KEY) return;
-      const payload = parseDetachedComposeEvent(event.newValue);
-      if (!payload) return;
-      const { sentMail } = payload;
-      if (sentMail) getSentMailNotices(sentMail).forEach(pushNotice);
-      if (payload.accountId !== activeAccountId) return;
-      const affectedIds = [payload.draftId, payload.sourceMessageId].filter(
+  useDetachedComposeEvents({
+    activeAccountId,
+    pushNotice,
+    waitForSyncJob,
+    reconcile: (event) => {
+      const affectedIds = [event.draftId, event.sourceMessageId].filter(
         (messageId): messageId is string => Boolean(messageId)
       );
       if (affectedIds.length > 0) evictMessageCaches(affectedIds);
       if (
-        (payload.outcome === "sent" || payload.outcome === "discarded") &&
-        payload.draftId &&
-        (activeMessageId === payload.draftId || viewMessage?.id === payload.draftId)
+        (event.outcome === "sent" || event.outcome === "discarded") &&
+        event.draftId &&
+        (activeMessageId === event.draftId || viewMessage?.id === event.draftId)
       ) {
         setViewMessage(null);
         setActiveMessageId("");
       }
-      const refresh = () => {
-        void refreshFolders();
-        void refreshMailboxDataRef.current();
-      };
-      refresh();
-      if (sentMail) {
-        void syncSentMail(payload.accountId, sentMail, syncFolderWithBackgroundRef.current).then(refresh);
-      }
-    };
-    window.addEventListener("storage", handleDetachedComposeEvent);
-    return () => window.removeEventListener("storage", handleDetachedComposeEvent);
-  }, [
-    activeAccountId,
-    activeMessageId,
-    evictMessageCaches,
-    pushNotice,
-    refreshFolders,
-    syncFolderWithBackgroundRef,
-    viewMessage?.id
-  ]);
+      void refreshFolders();
+      void refreshMailboxData();
+    }
+  });
+
   // Auto-repair empty folders: if a folder shows no messages after loading,
   // check if raw messages exist in DB (threading issue → recompute) or not (missing → sync).
   useEffect(() => {

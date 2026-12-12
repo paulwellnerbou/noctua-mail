@@ -36,6 +36,8 @@ import {
 } from "@/lib/ui/detachedComposeHandoff";
 import { closeDetachedWindow, openDetachedWindowConfirmed } from "@/lib/ui/openDetachedWindow";
 import { formatComposePageTitle } from "@/lib/appBranding";
+import { decidePostSendSentSync, type SyncMode } from "@/lib/syncPolicy";
+import { logSyncPolicyCall } from "@/lib/syncPolicyLogging";
 import { buildSendPayload } from "./buildSendPayload";
 import ComposeInlineCard from "./ComposeInlineCard";
 import ComposeMessageField from "./ComposeMessageField";
@@ -56,8 +58,7 @@ import { useComposeState } from "./useComposeState";
 import { useComposeTranslation } from "./useComposeTranslation";
 import { focusFirstComposeField, useComposeViewEffects } from "./useComposeViewEffects";
 import { useDraftManager } from "./useDraftManager";
-import { getSentMailNotices, syncSentMail, type SentMail } from "./sentMail";
-import type { ComposeMode, SyncFolderWithBackground } from "./composeTypes";
+import type { ComposeMode } from "./composeTypes";
 
 const ATTACHMENT_LOAD_BLOCK_MESSAGE = {
   loading: "Attachments are still loading. Try again in a moment.",
@@ -69,6 +70,18 @@ type Signature = {
   name: string;
   body: string;
 };
+
+type SyncFolderWithBackground = (
+  folderId: string,
+  allowRefresh?: boolean,
+  mode?: SyncMode,
+  options?: {
+    backfillUids?: number[];
+    fullSyncReason?: string;
+    triggerId?: string;
+    [key: string]: unknown;
+  }
+) => Promise<unknown> | unknown;
 
 export type ComposeOpenPrefill = {
   to?: string;
@@ -218,7 +231,8 @@ export type ComposeOrchestratorProps = {
   onDetachedComposeOutcome?: (
     outcome: DetachedComposeOutcome,
     draftId: string | null,
-    sentMail?: SentMail
+    /** For the main window to show: this one closes. */
+    notices?: NoticeInput[]
   ) => void;
 
   /** How long a mail that is handed over waits for its save, on top of the time its upload may take. */
@@ -1022,23 +1036,55 @@ function ComposeOrchestratorImpl(
         }
         const sentFolder =
           accountFolders.find((folder) => folder.id === sendResult?.sentFolderId) ?? findSentFolder();
-        const sentMail: SentMail = {
-          subject: composeSubject,
-          sentFolderId: sentFolder?.id ?? null,
-          sentMessageUid:
+        const sentSyncDecision = decidePostSendSentSync({
+          sentFolderId: sentFolder?.id ?? null
+        });
+        const sentSyncTriggerId = logSyncPolicyCall({
+          caller: "post-send-sent-refresh",
+          policy: "decidePostSendSentSync",
+          accountId: activeAccountId,
+          folderId: sentFolder?.id ?? null,
+          input: {
+            sentFolderId: sentFolder?.id ?? null
+          },
+          decision: sentSyncDecision
+        });
+        if (sentSyncDecision.kind === "folder") {
+          const sentMessageUid =
             typeof sendResult?.sentMessageUid === "number" && Number.isFinite(sendResult.sentMessageUid)
               ? sendResult.sentMessageUid
-              : null,
-          inviteWarning: sendResult?.inviteWarning ?? null
-        };
+              : null;
+          await syncFolderWithBackgroundRef.current?.(
+            sentSyncDecision.folderId,
+            false,
+            sentMessageUid !== null ? "new" : sentSyncDecision.mode,
+            {
+              backfillUids: sentMessageUid !== null ? [sentMessageUid] : undefined,
+              fullSyncReason: sentSyncDecision.reason,
+              triggerId: sentSyncTriggerId
+            }
+          );
+        }
+        const notices: NoticeInput[] = [
+          {
+            type: "success",
+            title: "Email sent.",
+            description: composeSubject.trim() ? composeSubject.trim().slice(0, 180) : undefined
+          }
+        ];
+        if (sendResult?.inviteWarning) {
+          notices.push({
+            type: "warning",
+            title: "Invitation email sent",
+            description: sendResult.inviteWarning
+          });
+        }
         if (detachedWindow) {
-          // The main window does the rest, so that this one can close at once.
-          onDetachedComposeOutcome?.("sent", sentDraftId, sentMail);
+          onDetachedComposeOutcome?.("sent", sentDraftId, notices);
           resetAfterSend();
           closeDetachedWindow();
           return;
         }
-        await syncSentMail(activeAccountId, sentMail, syncFolderWithBackgroundRef.current);
         await refreshFolders();
         if (sentFolder && activeFolderId === sentFolder.id && searchScope === "folder") {
           await refreshMailboxData();
@@ -1050,7 +1096,7 @@ function ComposeOrchestratorImpl(
           await refreshMailboxData();
         }
         clearRecipientSuggestionCache(activeAccountId);
-        getSentMailNotices(sentMail).forEach(pushNotice);
+        notices.forEach((notice) => pushNotice(notice));
       } else {
         reportError(await readErrorMessage(res));
       }

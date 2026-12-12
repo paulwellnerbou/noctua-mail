@@ -1,5 +1,5 @@
 import type { ComposeMode } from "@/app/components/mailclient/composition/composeTypes";
-import type { SentMail } from "@/app/components/mailclient/composition/sentMail";
+import type { NoticeInput } from "@/app/components/mailclient/types";
 
 export const DETACHED_COMPOSE_HANDOFF_STORAGE_PREFIX =
   "noctua:detached-compose-handoff:";
@@ -34,7 +34,14 @@ export type DetachedComposeHandoff =
 export type DetachedComposeOutcome = "saved" | "sent" | "discarded";
 export type DetachedComposeEventOutcome = DetachedComposeOutcome | "updated";
 
-export type DetachedComposeEvent = {
+/** What a composer window leaves to the main window when it closes. */
+export type DetachedComposeRemainder = {
+  notices?: NoticeInput[];
+  /** The job that brings a sent mail into the Sent folder. */
+  syncJobId?: string;
+};
+
+export type DetachedComposeEvent = DetachedComposeRemainder & {
   version: 1;
   eventId: string;
   handoffId: string;
@@ -44,8 +51,6 @@ export type DetachedComposeEvent = {
   sourceMessageId: string | null;
   mode: ComposeMode;
   createdAtMs: number;
-  /** With the outcome "sent": what the main window needs to finish the send. */
-  sentMail?: SentMail;
 };
 
 export function shouldProtectDetachedComposeWindow(input: {
@@ -80,14 +85,15 @@ function isComposeMode(value: unknown): value is ComposeMode {
   return typeof value === "string" && COMPOSE_MODES.has(value as ComposeMode);
 }
 
-function isSentMail(value: unknown): value is SentMail {
+const NOTICE_TYPES = new Set<NoticeInput["type"]>(["info", "success", "warning", "error"]);
+
+function isNotice(value: unknown): value is NoticeInput {
   if (typeof value !== "object" || value === null) return false;
-  const sentMail = value as Record<string, unknown>;
+  const notice = value as Record<string, unknown>;
   return (
-    typeof sentMail.subject === "string" &&
-    isNullableString(sentMail.sentFolderId) &&
-    (sentMail.sentMessageUid === null || typeof sentMail.sentMessageUid === "number") &&
-    isNullableString(sentMail.inviteWarning)
+    NOTICE_TYPES.has(notice.type as NoticeInput["type"]) &&
+    typeof notice.title === "string" &&
+    (notice.description === undefined || typeof notice.description === "string")
   );
 }
 
@@ -232,7 +238,9 @@ export function parseDetachedComposeEvent(rawValue: string | null): DetachedComp
       !isComposeMode(parsed.mode) ||
       typeof parsed.createdAtMs !== "number" ||
       !Number.isFinite(parsed.createdAtMs) ||
-      (parsed.sentMail !== undefined && !isSentMail(parsed.sentMail))
+      (parsed.notices !== undefined &&
+        !(Array.isArray(parsed.notices) && parsed.notices.every(isNotice))) ||
+      (parsed.syncJobId !== undefined && typeof parsed.syncJobId !== "string")
     ) {
       return null;
     }
@@ -247,9 +255,9 @@ export function notifyDetachedComposeOutcome(
   handoff: Extract<DetachedComposeHandoff, { status: "ready" }>,
   outcome: DetachedComposeOutcome,
   draftId: string | null,
-  sentMail?: SentMail
+  remainder?: DetachedComposeRemainder
 ) {
-  writeDetachedComposeEvent(handoffId, handoff, outcome, draftId, sentMail);
+  writeDetachedComposeEvent(handoffId, handoff, outcome, draftId, remainder);
   removeDetachedComposeHandoff(handoffId);
 }
 
@@ -266,9 +274,10 @@ function writeDetachedComposeEvent(
   handoff: Extract<DetachedComposeHandoff, { status: "ready" }>,
   outcome: DetachedComposeEventOutcome,
   draftId: string | null,
-  sentMail?: SentMail
+  remainder?: DetachedComposeRemainder
 ) {
   const event: DetachedComposeEvent = {
+    ...remainder,
     version: 1,
     eventId: window.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
     handoffId,
@@ -277,8 +286,7 @@ function writeDetachedComposeEvent(
     draftId,
     sourceMessageId: handoff.sourceMessageId,
     mode: handoff.mode,
-    createdAtMs: Date.now(),
-    sentMail
+    createdAtMs: Date.now()
   };
   try {
     window.localStorage.setItem(DETACHED_COMPOSE_EVENT_STORAGE_KEY, JSON.stringify(event));

@@ -17,7 +17,7 @@ The mail pages' commands (`open_detached_window`, `close_detached_window`, `set_
 
 The mail app shows a message, a composer or the calendar in a window of its own. The webview cannot open or close such a window by itself, so the page asks the shell for both (`lib/ui/openDetachedWindow.ts`).
 
-A composer closes its window as soon as its mail is sent. The main window then reports the mail as sent and brings it into the Sent folder, in the desktop app as well as in a browser.
+A composer closes its window as soon as its mail is sent. It has the server start to bring the mail into the Sent folder, and leaves the rest to the main window, in the desktop app as well as in a browser: the main window reports the mail as sent and shows it once it has arrived (`useDetachedComposeEvents`).
 
 ## Notifications
 

@@ -70,7 +70,7 @@ describe("detached compose event parsing", () => {
     expect(parseDetachedComposeEvent(JSON.stringify(event))).toEqual(event);
   });
 
-  it("hands over what is left to do for a sent mail", () => {
+  it("hands over the notices and the sync of a sent mail", () => {
     const event: DetachedComposeEvent = {
       version: 1,
       eventId: "event-1",
@@ -81,18 +81,15 @@ describe("detached compose event parsing", () => {
       sourceMessageId: null,
       mode: "new",
       createdAtMs: now,
-      sentMail: {
-        subject: "Quarterly report",
-        sentFolderId: "folder-sent",
-        sentMessageUid: 7,
-        inviteWarning: null
-      }
+      notices: [{ type: "success", title: "Email sent.", description: "Quarterly report" }],
+      syncJobId: "job-1"
     };
     expect(parseDetachedComposeEvent(JSON.stringify(event))).toEqual(event);
     expect(parseDetachedComposeEvent(JSON.stringify({
       ...event,
-      sentMail: { ...event.sentMail, subject: 1 }
+      notices: [{ type: "success" }]
     }))).toBeNull();
+    expect(parseDetachedComposeEvent(JSON.stringify({ ...event, syncJobId: 1 }))).toBeNull();
   });
 
   it("rejects invalid completion events", () => {

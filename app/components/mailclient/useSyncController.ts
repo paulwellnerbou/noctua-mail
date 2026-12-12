@@ -1504,6 +1504,7 @@ export function useSyncController({
     // Actions
     syncAccount,
     runSyncJob,
+    waitForSyncJob,
     recomputeThreads,
     recomputeCategories,
     seedNotificationDedupKeys

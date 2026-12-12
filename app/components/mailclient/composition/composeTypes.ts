@@ -1,5 +1,3 @@
-import type { SyncMode } from "@/lib/syncPolicy";
-
 import type { Attachment } from "@/lib/data";
 import type { ComposeInviteDraft, ComposeInvitePayload } from "@/lib/composeInvite";
 import type { QuotedHtmlParts } from "@/lib/html";
@@ -77,15 +75,3 @@ export type DraftSavePayload = {
 };
 
 export type SendInvitePayload = ComposeInvitePayload;
-
-export type SyncFolderWithBackground = (
-  folderId: string,
-  allowRefresh?: boolean,
-  mode?: SyncMode,
-  options?: {
-    backfillUids?: number[];
-    fullSyncReason?: string;
-    triggerId?: string;
-    [key: string]: unknown;
-  }
-) => Promise<unknown> | unknown;

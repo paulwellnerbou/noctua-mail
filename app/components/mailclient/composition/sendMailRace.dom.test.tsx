@@ -509,12 +509,10 @@ describe("sending from a detached window", () => {
         [
           "sent",
           "draft-open",
-          {
-            subject: "Fwd: Original",
-            sentFolderId: null,
-            sentMessageUid: 7,
-            inviteWarning: "Not saved"
-          }
+          [
+            { type: "success", title: "Email sent.", description: "Fwd: Original" },
+            { type: "warning", title: "Invitation email sent", description: "Not saved" }
+          ]
         ]
       ]);
       expect(notices).toEqual([]);
