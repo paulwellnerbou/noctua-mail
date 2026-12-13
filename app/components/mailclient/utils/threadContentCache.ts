@@ -65,20 +65,18 @@ export function updateThreadCacheWithMessageMap(
   message: Message
 ): ThreadContentMap {
   const ownThreadId = message.threadId ?? message.messageId ?? message.id;
-  let changed = false;
-  const next: ThreadContentMap = { ...prev };
+  let next = prev;
   Object.entries(prev).forEach(([threadId, items]) => {
     if (items.some((item) => item.id === message.id)) {
-      next[threadId] = items.map((item) =>
+      const merged = items.map((item) =>
         item.id === message.id ? mergeIntoCachedMessage(item, message) : item
       );
-      changed = true;
+      next = { ...next, [threadId]: merged };
     } else if (threadId === ownThreadId && items.length > 0) {
-      next[threadId] = [...items, message];
-      changed = true;
+      next = { ...next, [threadId]: [...items, message] };
     }
   });
-  return changed ? next : prev;
+  return next;
 }
 
 /**
