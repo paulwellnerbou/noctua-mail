@@ -21,6 +21,11 @@ export const THREAD_COLLAPSE_SETTLE_MS = 220;
 export const SYNC_STATUS_POLL_INTERVAL_MS = 1200;
 export const SYNC_STATUS_RUNNING_POLL_INTERVAL_MS = 450;
 export const THREAD_CACHE_LIMIT = 50;
+export const MESSAGE_CONTENT_SLOW_MS = 5 * 1000;
+// Long enough for a large thread on a bad connection; Reload is offered earlier.
+export const MESSAGE_CONTENT_TIMEOUT_MS = 60 * 1000;
+// The server downloads the whole mail, attachments included, before it answers.
+export const MESSAGE_RESYNC_TIMEOUT_MS = 5 * 60 * 1000;
 export const CALENDAR_REMINDER_REFRESH_INTERVAL_MS = 60 * 1000;
 export const BUILD_VERSION_POLL_INTERVAL_MS = 60 * 1000;
 export const INBOX_POLL_DEFAULT_INTERVAL_MS = 5 * 60 * 1000;

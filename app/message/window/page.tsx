@@ -360,7 +360,8 @@ export default function MessageWindowPage() {
                 messageRefs,
                 pendingMessageActions,
                 ensureMessageContent: async () => null,
-                messageContentLoading: {},
+                onReloadMessageContent: noop,
+                messageContentStatus: {},
                 includeThreadAcrossFolders: false,
                 activeFolderId: safeMessage.folderId,
                 threadPathById: (folderId: string) =>

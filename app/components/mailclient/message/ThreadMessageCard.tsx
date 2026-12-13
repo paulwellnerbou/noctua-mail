@@ -5,7 +5,6 @@ import {
   Languages,
   MoveRight,
   Paperclip,
-  RefreshCw,
   ZoomIn,
   ZoomOut
 } from "lucide-react";
@@ -16,6 +15,7 @@ import { badgeColors, getFlagBadgeColor, getPriorityBadgeColor } from "@/lib/ui/
 import {
   hasMeaningfulHtmlText,
   hasTextContent,
+  isMessageContentMissing,
   needsMessageContentHydration
 } from "@/lib/ui/messageView";
 import { getMessageDateDisplay } from "@/lib/dateFormatting";
@@ -45,6 +45,7 @@ import QuoteRenderer from "../../QuoteRenderer";
 import FolderBadges from "../folder/FolderBadges";
 import CalendarEventPreview from "./CalendarEventPreview";
 import { RemoveAttachmentConfirmDialog } from "./AttachmentRemoval";
+import MessageContentStatus, { ContentLoadingPanel } from "./MessageContentStatus";
 import MessageRecipientMetaField from "./MessageRecipientMetaField";
 import CategoryBadge from "../CategoryBadge";
 import FlagBadge from "./FlagBadge";
@@ -54,6 +55,7 @@ import InReplyToReferenceRow from "../InReplyToReferenceRow";
 import { hasNonInlineAttachments, getUnsubscribeCapability, resolveInReplyToRef } from "../utils/messageHelpers";
 import { formatAddressList } from "../utils/parseAddressList";
 import { getMessageFromDisplay } from "../messagelist/threadGroupUtils";
+import { MESSAGE_CONTENT_LOAD_ERROR, type MessageContentStatusById } from "../useThreadContent";
 import type { InviteProcessingStatePatch } from "../utils/calendarInviteState";
 import { isRenderableInlineAttachment } from "@/lib/messageFlags";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
@@ -94,7 +96,8 @@ type ThreadMessageCardProps = {
   setMessageTabs: React.Dispatch<React.SetStateAction<Record<string, MessageTab>>>;
   fetchSource: (id: string) => void;
   ensureMessageContent: (message: Message, options?: { manual?: boolean }) => Promise<Message | null>;
-  messageContentLoading: Record<string, boolean>;
+  onReloadMessageContent: (message: Message) => void;
+  messageContentStatus: MessageContentStatusById;
   setMessageFontScale: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   messageFontScale: Record<string, number>;
   adjustMessageZoom: (messageId: string, delta: number) => void;
@@ -165,7 +168,8 @@ export default function ThreadMessageCard({
   setMessageTabs,
   fetchSource,
   ensureMessageContent,
-  messageContentLoading,
+  onReloadMessageContent,
+  messageContentStatus,
   setMessageFontScale,
   messageFontScale,
   adjustMessageZoom,
@@ -245,8 +249,13 @@ export default function ThreadMessageCard({
   const hasText = hasTextContent(message.body);
   const preferTextTab = hasHtml && hasText && !hasMeaningfulHtmlText(message.htmlBody);
   const hasSource = Boolean(message.hasSource);
-  const needsContentHydration = needsMessageContentHydration(message);
-  const contentLoading = bodyLoading || Boolean(messageContentLoading[message.id]);
+  const contentStatus = messageContentStatus[message.id];
+  const contentLoading = bodyLoading || contentStatus === "loading";
+  const contentError =
+    bodyLoadError ?? (contentStatus === "failed" ? MESSAGE_CONTENT_LOAD_ERROR : null);
+  // A list row gets its content with the thread, which also tells whether the
+  // mail still has to be fetched from the mail server.
+  const needsContentHydration = !message.bodyOmitted && needsMessageContentHydration(message);
   const fontScale = messageFontScale[message.id] ?? 1;
   const zoomValue = messageZoom[message.id] ?? 1;
   const translation = messageTranslations?.[message.id];
@@ -465,32 +474,6 @@ export default function ThreadMessageCard({
     );
   };
 
-  const renderLoadContentPanel = () => (
-    <div className={styles.bodyEmpty} role="status" aria-live="polite">
-      <TooltipIconButton
-        size="2"
-        variant="soft"
-        color="gray"
-        tooltip="Load message content"
-        onClick={() => ensureMessageContent(message, { manual: true })}
-      >
-        <RefreshCw size={18} />
-      </TooltipIconButton>
-    </div>
-  );
-
-  const renderTextOrEmpty = () =>
-    needsContentHydration ? renderLoadContentPanel() : renderTextPanel(message.body);
-  const renderMarkdownOrEmpty = () =>
-    needsContentHydration
-      ? renderLoadContentPanel()
-      : renderMarkdownPanel(
-          // Resolve cid: image refs to attachment URLs, as the HTML panel does;
-          // otherwise the markdown body renders <img src="cid:…"> as a broken image.
-          replaceInlineImageSources(message.body ?? "", message.attachments ?? []),
-          message.id
-        );
-
   const wrapPanel = (key: string, node: React.ReactNode) => (
     <div key={key} className={styles.panel}>
       {node}
@@ -498,14 +481,7 @@ export default function ThreadMessageCard({
   );
 
   const renderTranslationLoadingPanel = () => (
-    <div className={styles.bodyLoading} role="status" aria-live="polite">
-      <span className={styles.bodyLoadingLabel}>Translating…</span>
-      <div className={styles.bodyLoadingSkeleton} aria-hidden="true">
-        <span className={styles.bodyLoadingLine} />
-        <span className={styles.bodyLoadingLine} />
-        <span className={`${styles.bodyLoadingLine} ${styles.bodyLoadingLineShort}`} />
-      </div>
-    </div>
+    <ContentLoadingPanel label="Translating…" />
   );
 
   const renderTranslationBanner = (format: MessageTranslationFormat) => {
@@ -555,9 +531,16 @@ export default function ThreadMessageCard({
 
   const renderOriginalPanelForTab = (tab: MessageTab): React.ReactNode => {
     if (tab === "html") return renderHtmlPanel();
-    if (tab === "markdown") return renderMarkdownOrEmpty();
+    if (tab === "markdown") {
+      // Resolve cid: image refs to attachment URLs, as the HTML panel does;
+      // otherwise the markdown body renders <img src="cid:…"> as a broken image.
+      return renderMarkdownPanel(
+        replaceInlineImageSources(message.body ?? "", message.attachments ?? []),
+        message.id
+      );
+    }
     if (tab === "source") return renderSourcePanel(message.id);
-    return renderTextOrEmpty();
+    return renderTextPanel(message.body);
   };
 
   const renderTranslatedPanelForTab = (
@@ -596,24 +579,14 @@ export default function ThreadMessageCard({
   };
 
   let content: React.ReactNode = null;
-  if (bodyLoadError && needsContentHydration) {
+  if (isMessageContentMissing(message)) {
     content = wrapPanel(
-      "load-error",
-      <div className={styles.bodyLoadError} role="alert" aria-live="polite">
-        <span className={styles.bodyLoadErrorLabel}>{bodyLoadError}</span>
-      </div>
-    );
-  } else if (contentLoading && needsContentHydration) {
-    content = wrapPanel(
-      "loading",
-      <div className={styles.bodyLoading} role="status" aria-live="polite">
-        <span className={styles.bodyLoadingLabel}>Loading message content…</span>
-        <div className={styles.bodyLoadingSkeleton} aria-hidden="true">
-          <span className={styles.bodyLoadingLine} />
-          <span className={styles.bodyLoadingLine} />
-          <span className={`${styles.bodyLoadingLine} ${styles.bodyLoadingLineShort}`} />
-        </div>
-      </div>
+      "content-status",
+      <MessageContentStatus
+        loading={contentLoading}
+        error={contentError}
+        onReload={() => onReloadMessageContent(message)}
+      />
     );
   } else if (hasHtml && hasText) {
     const tabs = [

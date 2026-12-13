@@ -137,6 +137,8 @@ export type Message = {
   imapUid?: number;
   body: string;
   htmlBody?: string;
+  /** Set on list rows: they leave the body out, so an empty `body` says nothing about the mail. */
+  bodyOmitted?: boolean;
   source?: string;
   hasSource?: boolean;
   /** Byte length of the stored raw RFC822 source. */
