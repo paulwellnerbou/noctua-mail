@@ -1,4 +1,5 @@
 import type { Message } from "@/lib/data";
+import type { ComposeMode, ComposeView } from "../composition/composeTypes";
 
 export function getVisibleThreadMessages(params: {
   activeThread: Message[];
@@ -76,6 +77,27 @@ export function getComposeThreadFocusMessageId(params: {
   const { showComposeInline, composeReplyMessage, activeMessage, composeDraftId } = params;
   if (!showComposeInline) return null;
   return composeReplyMessage?.id ?? activeMessage?.id ?? composeDraftId;
+}
+
+type ThreadKeyFields = Pick<Message, "id" | "threadId" | "messageId">;
+
+// Whether the composer has to get out of the way for `nextMessage` to be seen.
+export function shouldMinimizeComposerForMessage(params: {
+  composeOpen: boolean;
+  composeView: ComposeView;
+  composeMode: ComposeMode;
+  currentMessage: ThreadKeyFields | null;
+  nextMessage: ThreadKeyFields;
+}) {
+  const { composeOpen, composeView, composeMode, currentMessage, nextMessage } = params;
+  if (!composeOpen || composeView === "minimized") return false;
+  // The modal covers the pane, and a docked new mail replaces the thread in it.
+  if (composeView === "modal" || composeMode === "new") return true;
+  // A docked reply belongs to the thread on screen and stays while moving within it.
+  if (composeMode !== "reply" && composeMode !== "replyAll") return false;
+  const threadKey = (message: ThreadKeyFields) =>
+    message.threadId ?? message.messageId ?? message.id;
+  return !currentMessage || threadKey(currentMessage) !== threadKey(nextMessage);
 }
 
 export function doesCachedThreadCoverMessages(params: {

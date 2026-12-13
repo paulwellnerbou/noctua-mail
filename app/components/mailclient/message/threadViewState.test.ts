@@ -5,7 +5,8 @@ import {
   getComposeThreadFocusMessageId,
   getInlineComposePlacement,
   getRenderedThreadMessages,
-  getVisibleThreadMessages
+  getVisibleThreadMessages,
+  shouldMinimizeComposerForMessage
 } from "./threadViewState";
 
 function makeMessage(overrides?: Partial<Message>): Message {
@@ -225,5 +226,71 @@ describe("doesCachedThreadCoverMessages", () => {
         cachedThread: [reply, original]
       })
     ).toBe(true);
+  });
+});
+
+describe("shouldMinimizeComposerForMessage", () => {
+  const current = makeMessage({ id: "current", threadId: "t1" });
+  const sibling = makeMessage({ id: "sibling", threadId: "t1" });
+  const other = makeMessage({ id: "other", threadId: "t2" });
+  const docked = { composeOpen: true, composeView: "inline", currentMessage: current } as const;
+
+  it("moves a docked new mail aside for any message, the one shown before included", () => {
+    for (const nextMessage of [current, sibling, other]) {
+      expect(
+        shouldMinimizeComposerForMessage({ ...docked, composeMode: "new", nextMessage })
+      ).toBe(true);
+    }
+  });
+
+  it("moves a docked reply aside only for another thread", () => {
+    for (const composeMode of ["reply", "replyAll"] as const) {
+      expect(
+        shouldMinimizeComposerForMessage({ ...docked, composeMode, nextMessage: sibling })
+      ).toBe(false);
+      expect(
+        shouldMinimizeComposerForMessage({ ...docked, composeMode, nextMessage: other })
+      ).toBe(true);
+    }
+  });
+
+  it("keeps docked modes that show the thread below the composer", () => {
+    for (const composeMode of ["edit", "editAsNew", "forward"] as const) {
+      expect(
+        shouldMinimizeComposerForMessage({ ...docked, composeMode, nextMessage: other })
+      ).toBe(false);
+    }
+  });
+
+  it("moves the modal composer aside in every mode", () => {
+    for (const composeMode of ["new", "reply", "edit", "forward"] as const) {
+      expect(
+        shouldMinimizeComposerForMessage({
+          ...docked,
+          composeView: "modal",
+          composeMode,
+          nextMessage: sibling
+        })
+      ).toBe(true);
+    }
+  });
+
+  it("does nothing while the composer is closed or already minimized", () => {
+    expect(
+      shouldMinimizeComposerForMessage({
+        ...docked,
+        composeOpen: false,
+        composeMode: "new",
+        nextMessage: other
+      })
+    ).toBe(false);
+    expect(
+      shouldMinimizeComposerForMessage({
+        ...docked,
+        composeView: "minimized",
+        composeMode: "new",
+        nextMessage: other
+      })
+    ).toBe(false);
   });
 });
