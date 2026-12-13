@@ -119,10 +119,13 @@ export default function DetachedComposeWindowClient({
     const { durationMs, ...rest } = input;
     const notice: InAppNotice = {
       ...rest,
-      id: createRandomId(),
+      id: input.id ?? createRandomId(),
       expiresAt: durationMs ? Date.now() + durationMs : null
     };
     setNotices((current) => [...current, notice].slice(-5));
+  }, []);
+  const dismissNotice = useCallback((noticeId: string) => {
+    setNotices((current) => current.filter((notice) => notice.id !== noticeId));
   }, []);
   useDesktopDownloadNotices(pushNotice);
 
@@ -377,9 +380,7 @@ export default function DetachedComposeWindowClient({
           style={{ zIndex: 100 }}
           state={{ inAppNotices: notices }}
           actions={{
-            onDismissNotice: (noticeId) => {
-              setNotices((current) => current.filter((notice) => notice.id !== noticeId));
-            }
+            onDismissNotice: dismissNotice
           }}
         />
         <ComposeOrchestrator
@@ -414,6 +415,7 @@ export default function DetachedComposeWindowClient({
           refreshFolders={refreshFolders}
           refreshMailboxData={async () => {}}
           pushNotice={pushNotice}
+          dismissNotice={dismissNotice}
           evictThreadCache={() => {}}
           updateFlagState={(message, flag, value) => updateMessageFlag(message, { flag, value })}
           updateKeywordFlag={(message, keyword, value) => updateMessageFlag(message, { keyword, value })}

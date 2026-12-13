@@ -19,6 +19,9 @@ type RenderComposeOptions = {
   attachmentResponse?: () => Response | Promise<Response>;
   draftSaveResponse?: () => Response | Promise<Response>;
   pushNotice?: (notice: NoticeInput) => void;
+  dismissNotice?: (noticeId: string) => void;
+  sourceResponse?: () => Response | Promise<Response>;
+  isDraftMessage?: () => boolean;
   refreshFolders?: () => Promise<void>;
   onComposeMirrorChange?: (mirror: ComposeMirror) => void;
   accountSignatures?: Array<{ id: string; name: string; body: string }>;
@@ -127,6 +130,9 @@ function renderCompose(options: RenderComposeOptions = {}) {
     if (url.includes("/attachments/") && options.attachmentResponse) {
       return options.attachmentResponse();
     }
+    if (url.endsWith("/source") && options.sourceResponse) {
+      return options.sourceResponse();
+    }
     if (url.includes("/drafts/save")) {
       // Hold the save open so the pre-send flush blocks, reproducing the slow
       // IMAP APPEND the user hit.
@@ -168,6 +174,7 @@ function renderCompose(options: RenderComposeOptions = {}) {
     refreshFolders: options.refreshFolders ?? (async () => {}),
     refreshMailboxData: async () => {},
     pushNotice: options.pushNotice ?? (() => {}),
+    dismissNotice: options.dismissNotice ?? (() => {}),
     evictThreadCache: () => {},
     updateFlagState: () => {},
     updateKeywordFlag: options.updateKeywordFlag ?? (() => {}),
@@ -175,7 +182,7 @@ function renderCompose(options: RenderComposeOptions = {}) {
     findSentFolder: () => null,
     syncFolderWithBackgroundRef: { current: async () => {} },
     getPreferredComposeTab: () => undefined,
-    isDraftMessage: () => false,
+    isDraftMessage: options.isDraftMessage ?? (() => false),
     ensureMessageContent: options.ensureMessageContent ?? (async () => null),
     applyRecipientSelection: (current: string) => current,
     loadRecipientOptions: async () => [],
@@ -1672,6 +1679,124 @@ describe("editing a draft whose text is not loaded", () => {
 
     expect(mirrors.at(-1)?.composeOpen).toBe(true);
     expect(subjectField(rendered.view)?.value).toBe("Draft");
+
+    cleanup();
+  }, 20000);
+});
+
+describe("editing a draft that does not load completely", () => {
+  const serverError = () => new Response("{}", { status: 500 });
+  const inviteDraft = draftMessage({ id: "draft-invite", hasSource: true });
+  const imageDraft = draftMessage({
+    id: "draft-image",
+    xComposeFormat: "html",
+    htmlBody: '<p>Hi <img src="cid:logo"></p>',
+    attachments: [
+      {
+        id: "logo",
+        filename: "logo.png",
+        contentType: "image/png",
+        size: 3,
+        inline: true,
+        cid: "logo"
+      }
+    ]
+  });
+
+  const open = async (draft: Message, mode: "edit" | "editAsNew" = "edit") => {
+    const errors: string[] = [];
+    const mirrors: ComposeMirror[] = [];
+    const rendered = renderCompose({
+      isDraftMessage: () => true,
+      sourceResponse: serverError,
+      attachmentResponse: serverError,
+      reportError: (message) => errors.push(message),
+      onComposeMirrorChange: (mirror) => mirrors.push(mirror)
+    });
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose(mode, draft, mode === "editAsNew");
+    });
+    const composeOpen = mirrors.at(-1)?.composeOpen;
+    cleanup();
+    return { composeOpen, errors };
+  };
+
+  it("does not open it when its source, which holds the invitation, fails to load", async () => {
+    expect(await open(inviteDraft)).toEqual({
+      composeOpen: false,
+      errors: ["Failed to open composer: This draft could not be loaded completely."]
+    });
+  });
+
+  it("does not open it when an inline image fails to load", async () => {
+    expect(await open(imageDraft)).toEqual({
+      composeOpen: false,
+      errors: ["Failed to open composer: An image of this mail could not be loaded."]
+    });
+  });
+
+  it("still opens it as a new mail, which leaves the stored draft alone", async () => {
+    expect(await open(inviteDraft, "editAsNew")).toEqual({ composeOpen: true, errors: [] });
+    expect(await open(imageDraft, "editAsNew")).toEqual({ composeOpen: true, errors: [] });
+  });
+});
+
+describe("opening a mail whose content takes long to load", () => {
+  const setup = () => {
+    const content = deferred<Message | null>();
+    const notices: NoticeInput[] = [];
+    const errors: string[] = [];
+    const mirrors: ComposeMirror[] = [];
+    const rendered = renderCompose({
+      ensureMessageContent: () => content.promise,
+      pushNotice: (notice) => notices.push(notice),
+      dismissNotice: (id) => {
+        const index = notices.findIndex((notice) => notice.id === id);
+        if (index >= 0) notices.splice(index, 1);
+      },
+      reportError: (message) => errors.push(message),
+      onComposeMirrorChange: (mirror) => mirrors.push(mirror)
+    });
+    const row = sourceMessage({ body: "", bodyOmitted: true });
+    const reply = () => {
+      void rendered.handleRef.current?.openCompose("reply", row);
+    };
+    return { content, notices, errors, mirrors, rendered, reply };
+  };
+  const noticeShown = async (notices: NoticeInput[]) => {
+    await waitFor(() => expect(notices).toHaveLength(1), { timeout: 3000 });
+    expect(notices[0]).toMatchObject({ title: "Opening the mail…", durationMs: null });
+  };
+
+  it("says so until the mail is open", async () => {
+    const { content, notices, mirrors, reply } = setup();
+    await act(async () => {
+      reply();
+      reply();
+    });
+    await act(() => noticeShown(notices));
+    await act(async () => {
+      content.resolve(sourceMessage());
+    });
+    expect(notices).toEqual([]);
+    expect(mirrors.at(-1)?.composeOpen).toBe(true);
+
+    cleanup();
+  }, 20000);
+
+  it("opens nothing after the account was switched", async () => {
+    const { content, errors, notices, mirrors, rendered, reply } = setup();
+    await act(async () => reply());
+    await act(() => noticeShown(notices));
+    await act(async () => {
+      rendered.handleRef.current?.resetSession();
+    });
+    expect(notices).toEqual([]);
+    await act(async () => {
+      content.resolve(null);
+    });
+    expect(mirrors.at(-1)?.composeOpen).toBe(false);
+    expect(errors).toEqual([]);
 
     cleanup();
   }, 20000);

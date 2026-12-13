@@ -26,6 +26,7 @@ import {
 } from "@/lib/accountApiPaths";
 import { hasHtmlContent, isMessageContentMissing } from "@/lib/ui/messageView";
 import { useSyncedRef } from "@/lib/ui/latestRef";
+import { COMPOSE_OPENING_NOTICE_DELAY_MS } from "../constants";
 import type { NoticeInput } from "../types";
 import { createRandomId } from "../utils/clientHelpers";
 import {
@@ -157,6 +158,7 @@ export type ComposeOrchestratorProps = {
 
   // Send-path collaborators
   pushNotice: (input: NoticeInput) => void;
+  dismissNotice: (noticeId: string) => void;
   evictThreadCache: (threadId: string) => void;
   updateFlagState: (
     message: Message,
@@ -281,6 +283,7 @@ function ComposeOrchestratorImpl(
     refreshFolders,
     refreshMailboxData,
     pushNotice,
+    dismissNotice,
     evictThreadCache,
     updateFlagState,
     updateKeywordFlag,
@@ -335,8 +338,8 @@ function ComposeOrchestratorImpl(
   const composeInitRef = useRef<{
     token: number;
     key: string | null;
-    releaseOpenMail: (() => void) | null;
-  }>({ token: 0, key: null, releaseOpenMail: null });
+    release: (() => void) | null;
+  }>({ token: 0, key: null, release: null });
   const {
     composeOpen,
     setComposeOpen,
@@ -1142,7 +1145,7 @@ function ComposeOrchestratorImpl(
     message?: Message,
     asNew = false,
     prefill?: ComposeOpenPrefill,
-    releaseOpenMail: (() => void) | null = null
+    release: (() => void) | null = null
   ) => {
     // Opening a forward or draft awaits network fetches. Impatient repeat
     // clicks must not each open their own compose session (every one would
@@ -1151,10 +1154,14 @@ function ComposeOrchestratorImpl(
     if (message && composeInitRef.current.key === initKey) return;
     const superseded = composeInitRef.current;
     const initToken = superseded.token + 1;
-    composeInitRef.current = { token: initToken, key: message ? initKey : null, releaseOpenMail };
+    composeInitRef.current = { token: initToken, key: message ? initKey : null, release };
     const isStale = () => composeInitRef.current.token !== initToken;
     // A superseded open loads on but opens nothing.
-    superseded.releaseOpenMail?.();
+    superseded.release?.();
+
+    // The autosave replaces the stored draft, so whatever did not load would be
+    // lost: such a draft is not opened. "Edit as new" leaves the stored one alone.
+    const editsStoredDraft = mode === "edit" && !asNew;
 
     // The open mail keeps its downloads until another one takes its place: it
     // stays open when that one cannot be loaded.
@@ -1191,11 +1198,15 @@ function ComposeOrchestratorImpl(
       const source = msg.source ?? (msg.hasSource
         ? await apiFetch(buildAccountMessageSourcePath(msg.accountId, msg.id))
             .then(async (response) => {
-              if (!response.ok) return "";
-              const data = (await response.json().catch(() => null)) as { source?: string } | null;
-              return data?.source ?? "";
+              if (!response.ok) throw new Error(await readErrorMessage(response));
+              const data = (await response.json()) as { source?: string };
+              return data.source ?? "";
             })
-            .catch(() => "")
+            .catch((error) => {
+              if (!editsStoredDraft) return "";
+              console.warn("[noctua] draft source failed", { messageId: msg.id, error });
+              throw new Error("This draft could not be loaded completely.");
+            })
         : "");
       const draftInvite = source ? extractComposeInviteDraftFromSource(source) : null;
       return draftInvite ? { ...msg, source, draftInvite } : msg;
@@ -1208,7 +1219,9 @@ function ComposeOrchestratorImpl(
           attachments,
           deferred,
           message: hydratedMessage
-        } = await loadComposeSourceAttachments(messageWithDraftMetadata);
+        } = await loadComposeSourceAttachments(messageWithDraftMetadata, {
+          requireAll: editsStoredDraft
+        });
         if (isStale()) return;
         replaceOpenMail(mode, hydratedMessage, asNew, { preferredComposeTab });
         setComposeAttachments(attachments);
@@ -1232,11 +1245,12 @@ function ComposeOrchestratorImpl(
       const hydrated = await ensureMessageContent(resolved, { manual: true });
       if (isStale()) return;
       const source = hydrated ?? resolved;
-      // Opened without its text, the draft would be overwritten by the autosave.
-      if (mode === "edit" && !asNew && isMessageContentMissing(source)) {
+      if (editsStoredDraft && isMessageContentMissing(source)) {
         throw new Error("The text of this draft could not be loaded.");
       }
       await afterOpen(source);
+    } catch (error) {
+      if (!isStale()) throw error;
     } finally {
       if (!isStale()) composeInitRef.current.key = null;
     }
@@ -1263,6 +1277,24 @@ function ComposeOrchestratorImpl(
       held = false;
       replacementsRef.current -= 1;
       if (replacementsRef.current === 0) setReplacingOpenMail(false);
+    };
+  };
+
+  // Until the mail is loaded, only this shows that the click did something.
+  const announceOpening = (message: Message) => {
+    const id = createRandomId();
+    const timer = window.setTimeout(() => {
+      pushNotice({
+        id,
+        type: "info",
+        title: "Opening the mail…",
+        description: message.subject?.trim() ? message.subject.trim().slice(0, 180) : undefined,
+        durationMs: null
+      });
+    }, COMPOSE_OPENING_NOTICE_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+      dismissNotice(id);
     };
   };
 
@@ -1307,7 +1339,8 @@ function ComposeOrchestratorImpl(
     asNew = false,
     prefill?: ComposeOpenPrefill
   ) => {
-    let releaseOpenMail: (() => void) | null = null;
+    const releases: Array<() => void> = [];
+    const release = () => releases.splice(0).forEach((run) => run());
     try {
       // Saving the open draft can give it another id, and `message` is the
       // copy from before that save.
@@ -1325,10 +1358,11 @@ function ComposeOrchestratorImpl(
           });
           return;
         }
-        releaseOpenMail = holdOpenMail();
+        releases.push(holdOpenMail());
       }
+      if (message) releases.push(announceOpening(message));
       if (!(await saveOpenMail())) return;
-      await initializeCompose(mode, message, asNew, prefill, releaseOpenMail);
+      await initializeCompose(mode, message, asNew, prefill, release);
     } catch (error) {
       console.error("[noctua] failed to open composer:", error);
       reportError(
@@ -1337,7 +1371,7 @@ function ComposeOrchestratorImpl(
           : "Failed to open composer."
       );
     } finally {
-      releaseOpenMail?.();
+      release();
     }
   };
 
@@ -1621,6 +1655,10 @@ function ComposeOrchestratorImpl(
         />
       ),
       resetSession: () => {
+        // A mail of the previous account that is still loading must not open.
+        const pending = composeInitRef.current;
+        composeInitRef.current = { token: pending.token + 1, key: null, release: null };
+        pending.release?.();
         resetComposeSession(composeRef.current);
         resetComposeTranslation();
       },

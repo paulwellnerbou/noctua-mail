@@ -16,7 +16,8 @@ import {
   updateThreadCacheMapWithCategory,
   updateThreadCacheMapWithFlags,
   updateThreadCacheWithMessageMap,
-  upsertThreadInCache
+  upsertThreadInCache,
+  type ThreadContentMap
 } from "./utils/threadContentCache";
 import {
   MESSAGE_CONTENT_TIMEOUT_MS,
@@ -29,6 +30,18 @@ type ApiFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Respon
 export const MESSAGE_CONTENT_LOAD_ERROR = "Failed to load message content.";
 
 const AUTO_HYDRATION_COOLDOWN_MS = 30_000;
+
+const TIMEOUT_ERROR_NAME = "TimeoutError";
+
+const abortAfter = (controller: AbortController, timeoutMs: number) =>
+  setTimeout(
+    () => controller.abort(new DOMException("The request timed out.", TIMEOUT_ERROR_NAME)),
+    timeoutMs
+  );
+
+/** Nobody waits for a request that was replaced or dropped, so it fails silently. */
+const isCancelled = (signal?: AbortSignal) =>
+  Boolean(signal?.aborted) && signal?.reason?.name !== TIMEOUT_ERROR_NAME;
 
 /** Absent means idle. */
 export type MessageContentStatusById = Record<string, "loading" | "failed">;
@@ -50,8 +63,10 @@ type InFlightThreadRequest = {
   key: string;
   latest: ThreadContentRequest;
   controller: AbortController;
-  /** Messages updated meanwhile; the response may still carry their old state. */
-  updated: Map<string, Message>;
+  /** Changes made meanwhile; the response may still carry the state before them. */
+  updates: Array<(cache: ThreadContentMap) => ThreadContentMap>;
+  /** Messages moved or deleted meanwhile: a response that has them is outdated. */
+  evicted: Set<string>;
 };
 type InFlightMessageRequest = {
   controller: AbortController;
@@ -120,6 +135,21 @@ export function useThreadContent({
     });
   }, []);
 
+  const dropThread = useCallback((threadId: string) => {
+    setThreadContentById((prev) => {
+      if (!(threadId in prev)) return prev;
+      const next = { ...prev };
+      delete next[threadId];
+      threadCacheOrderRef.current = threadCacheOrderRef.current.filter((id) => id !== threadId);
+      return next;
+    });
+  }, []);
+
+  const updateThreadCache = useCallback((update: (cache: ThreadContentMap) => ThreadContentMap) => {
+    threadRequestRef.current?.updates.push(update);
+    setThreadContentById(update);
+  }, []);
+
   const clearThreadContentError = useCallback((threadId: string) => {
     setThreadContentErrorById((prev) => {
       if (!(threadId in prev)) return prev;
@@ -165,11 +195,12 @@ export function useThreadContent({
         key,
         latest: params,
         controller,
-        updated: new Map()
+        updates: [],
+        evicted: new Set()
       };
       threadRequestRef.current = request;
       const isCurrent = () => threadRequestRef.current === request;
-      const timeout = setTimeout(() => controller.abort(), MESSAGE_CONTENT_TIMEOUT_MS);
+      const timeout = abortAfter(controller, MESSAGE_CONTENT_TIMEOUT_MS);
       setThreadContentLoading(threadId);
       clearThreadContentError(threadId);
       try {
@@ -183,11 +214,21 @@ export function useThreadContent({
         const data = (await res.json()) as { items?: Message[] };
         if (!isCurrent()) return;
         const { activeMessageId, keepItem } = request.latest;
-        const items = (Array.isArray(data?.items) ? data.items : []).filter(keepItem);
-        upsertThreadCache(threadId, items);
-        setThreadContentById((prev) =>
-          Array.from(request.updated.values()).reduce(updateThreadCacheWithMessageMap, prev)
-        );
+        const received = Array.isArray(data?.items) ? data.items : [];
+        if (received.some((item) => request.evicted.has(item.id))) {
+          setThreadEvictVersion((v) => v + 1);
+          return;
+        }
+        const items = received.filter(keepItem);
+        // An empty thread is not kept, so that Retry asks for it again.
+        if (items.length > 0) {
+          upsertThreadCache(threadId, items);
+          setThreadContentById((prev) =>
+            request.updates.reduce((cache, update) => update(cache), prev)
+          );
+        } else {
+          dropThread(threadId);
+        }
         if (!items.some((item) => item.id === activeMessageId)) setThreadContentError(threadId);
       } catch (error) {
         if (!isCurrent()) return;
@@ -201,7 +242,7 @@ export function useThreadContent({
         }
       }
     },
-    [apiFetch, clearThreadContentError, setThreadContentError, upsertThreadCache]
+    [apiFetch, clearThreadContentError, dropThread, setThreadContentError, upsertThreadCache]
   );
 
   const updateMessageContentStatus = useCallback(
@@ -221,9 +262,8 @@ export function useThreadContent({
   );
 
   const updateThreadCacheWithMessage = useCallback((message: Message) => {
-    threadRequestRef.current?.updated.set(message.id, message);
-    setThreadContentById((prev) => updateThreadCacheWithMessageMap(prev, message));
-  }, []);
+    updateThreadCache((cache) => updateThreadCacheWithMessageMap(cache, message));
+  }, [updateThreadCache]);
 
   const dropMessageRequests = useCallback((messageIds: string[]) => {
     messageIds.forEach((id) => {
@@ -241,6 +281,7 @@ export function useThreadContent({
   const evictMessagesFromThreadCache = useCallback((messageIds: string[]) => {
     if (messageIds.length === 0) return;
     dropMessageRequests(messageIds);
+    messageIds.forEach((id) => threadRequestRef.current?.evicted.add(id));
     setThreadContentById((prev) => {
       const { next, changed } = evictMessagesFromThreadCacheMap(prev, messageIds);
       if (!changed) return prev;
@@ -253,22 +294,16 @@ export function useThreadContent({
     (threadId?: string | null) => {
       if (!threadId) return;
       cancelThreadRequest(threadId);
-      setThreadContentById((prev) => {
-        if (!(threadId in prev)) return prev;
-        const next = { ...prev };
-        delete next[threadId];
-        threadCacheOrderRef.current = threadCacheOrderRef.current.filter((id) => id !== threadId);
-        return next;
-      });
+      dropThread(threadId);
       setThreadEvictVersion((v) => v + 1);
       clearThreadContentError(threadId);
     },
-    [cancelThreadRequest, clearThreadContentError]
+    [cancelThreadRequest, clearThreadContentError, dropThread]
   );
 
   const updateThreadCacheWithFlags = useCallback((messageId: string, flags: string[]) => {
-    setThreadContentById((prev) => updateThreadCacheMapWithFlags(prev, messageId, flags));
-  }, []);
+    updateThreadCache((cache) => updateThreadCacheMapWithFlags(cache, messageId, flags));
+  }, [updateThreadCache]);
 
   const updateThreadCacheWithCategory = useCallback(
     (
@@ -277,11 +312,11 @@ export function useThreadContent({
       categoryScore: Message["categoryScore"],
       categorySignals: Message["categorySignals"]
     ) => {
-      setThreadContentById((prev) =>
-        updateThreadCacheMapWithCategory(prev, messageId, category, categoryScore, categorySignals)
+      updateThreadCache((cache) =>
+        updateThreadCacheMapWithCategory(cache, messageId, category, categoryScore, categorySignals)
       );
     },
-    []
+    [updateThreadCache]
   );
 
   const hydrateMessageFromServer = useCallback(
@@ -309,7 +344,7 @@ export function useThreadContent({
             return null;
           }
         } catch {
-          if (!options?.silent && !signal?.aborted) {
+          if (!options?.silent && !isCancelled(signal)) {
             reportError("Re-sync failed due to a network error.");
           }
           return null;
@@ -327,7 +362,7 @@ export function useThreadContent({
         }
         const detail = (await detailRes.json()) as { ok?: boolean; message?: Message };
         const hydrated = detail?.ok ? detail.message : null;
-        if (!hydrated?.id) return null;
+        if (!hydrated?.id) throw new Error("The response has no message.");
         const mergedHydrated = mergeLocalOnlyMessageState(
           hydrated,
           messageById.get(message.id) ??
@@ -352,7 +387,7 @@ export function useThreadContent({
         );
         return mergedHydrated;
       } catch {
-        if (!options?.silent && !signal?.aborted) reportError(MESSAGE_CONTENT_LOAD_ERROR);
+        if (!options?.silent && !isCancelled(signal)) reportError(MESSAGE_CONTENT_LOAD_ERROR);
         return null;
       }
     },
@@ -450,8 +485,8 @@ export function useThreadContent({
 
       const resync = needsMessageContentHydration(resolved);
       const controller = new AbortController();
-      const timeout = setTimeout(
-        () => controller.abort(),
+      const timeout = abortAfter(
+        controller,
         resync ? MESSAGE_RESYNC_TIMEOUT_MS : MESSAGE_CONTENT_TIMEOUT_MS
       );
       const load = async () => {

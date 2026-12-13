@@ -5775,6 +5775,7 @@ export default function MailClient({
         refreshFolders={refreshFolders}
         refreshMailboxData={refreshMailboxData}
         pushNotice={pushNotice}
+        dismissNotice={dismissNotice}
         evictThreadCache={evictThreadCache}
         updateFlagState={updateFlagState}
         updateKeywordFlag={updateKeywordFlag}

@@ -35,6 +35,8 @@ export type DeleteConfirmState = {
 };
 
 export type NoticeInput = Omit<InAppNotice, "id" | "expiresAt"> & {
+  /** For a notice that its sender dismisses; generated otherwise. */
+  id?: string;
   durationMs?: number | null;
 };
 

@@ -173,6 +173,44 @@ describe("loadThreadContent", () => {
     expect(result.current.threadContentById["thread-a"].map((item) => item.body)).toEqual(["new"]);
   });
 
+  it("keeps flags that changed while the thread was loading", async () => {
+    const { calls, result, loadThread } = setup();
+    await loadThread("a");
+    act(() => result.current.updateThreadCacheWithFlags("a", ["\\Seen"]));
+    await calls[0].respond({ items: [makeMessage("a", { body: "Hi", flags: [], unread: true })] });
+    expect(result.current.threadContentById["thread-a"][0]).toMatchObject({
+      body: "Hi",
+      flags: ["\\Seen"],
+      unread: false
+    });
+  });
+
+  it("asks again when the response has a message that was removed meanwhile", async () => {
+    const { calls, result, loadThread } = setup();
+    await loadThread("a", ["a", "b"]);
+    const version = result.current.threadEvictVersion;
+    act(() => result.current.evictMessagesFromThreadCache(["b"]));
+    await calls[0].respond({ items: [makeMessage("a"), makeMessage("b")] });
+    expect(result.current.threadContentById).toEqual({});
+    expect(result.current.threadContentErrorById).toEqual({});
+    expect(result.current.threadContentLoading).toBeNull();
+    expect(result.current.threadEvictVersion).toBe(version + 1);
+  });
+
+  it("does not keep an empty thread, so that it can be asked for again", async () => {
+    const { calls, result, loadThread } = setup();
+    await loadThread("a");
+    await calls[0].respond({ items: [] });
+    expect(result.current.threadContentById).toEqual({});
+    expect(result.current.threadContentErrorById["thread-a"]).toBe(MESSAGE_CONTENT_LOAD_ERROR);
+
+    act(() => result.current.evictThreadCache("thread-a"));
+    await loadThread("a");
+    await calls[1].respond({ items: [makeMessage("a", { body: "Hi" })] });
+    expect(result.current.threadContentById["thread-a"][0].body).toBe("Hi");
+    expect(result.current.threadContentErrorById).toEqual({});
+  });
+
   it("cancels everything and asks for a new load when the cache is reset", async () => {
     const { calls, result, loadThread } = setup();
     await loadThread("a");
@@ -254,6 +292,21 @@ describe("ensureMessageContent", () => {
     expect((await first)?.body).toBe("Hello");
     expect((await second)?.body).toBe("Hello");
     expect(errors).toEqual([]);
+  });
+
+  it("reports a load that the user started when it times out", async () => {
+    jest.useFakeTimers();
+    const { errors, result } = setup();
+    const row = makeMessage("a", { bodyOmitted: true });
+    const promise = start(() => result.current.ensureMessageContent(row, { manual: true }));
+    await act(settle);
+    await act(async () => {
+      jest.advanceTimersByTime(MESSAGE_CONTENT_TIMEOUT_MS);
+      await settle();
+    });
+    expect(await promise).toBeNull();
+    expect(errors).toEqual([MESSAGE_CONTENT_LOAD_ERROR]);
+    expect(result.current.messageContentStatus).toEqual({ a: "failed" });
   });
 
   it("keeps the list metadata of a row that gets its content", async () => {

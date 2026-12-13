@@ -22,6 +22,8 @@ export const SYNC_STATUS_POLL_INTERVAL_MS = 1200;
 export const SYNC_STATUS_RUNNING_POLL_INTERVAL_MS = 450;
 export const THREAD_CACHE_LIMIT = 50;
 export const MESSAGE_CONTENT_SLOW_MS = 5 * 1000;
+// Opening a mail whose content is already there takes less and shows nothing.
+export const COMPOSE_OPENING_NOTICE_DELAY_MS = 500;
 // Long enough for a large thread on a bad connection; Reload is offered earlier.
 export const MESSAGE_CONTENT_TIMEOUT_MS = 60 * 1000;
 // The server downloads the whole mail, attachments included, before it answers.
