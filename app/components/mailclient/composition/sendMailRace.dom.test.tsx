@@ -608,6 +608,30 @@ describe("forwarding a mail with a large attachment", () => {
     cleanup();
   }, 20000);
 
+  it("goes on downloading when a draft opened meanwhile cannot be loaded", async () => {
+    const download = deferred<Response>();
+    const { view, handleRef } = renderCompose({
+      attachmentResponse: () => download.promise,
+      ensureMessageContent: async () => null
+    });
+    await act(async () => {
+      await handleRef.current?.openCompose("forward", source);
+    });
+    await act(async () => {
+      await handleRef.current?.openCompose("edit", draftMessage({ body: "", bodyOmitted: true }));
+    });
+    expect(subjectField(view)?.value).toBe("Fwd: Big file");
+
+    await act(async () => {
+      download.resolve(new Response(new Blob(["%PDF"], { type: "application/pdf" })));
+    });
+    await waitFor(() => {
+      expect(sendState(view.baseElement)).toEqual({ label: "Send", disabled: false });
+    });
+
+    cleanup();
+  }, 20000);
+
   it("aborts the download on Cancel and never saves a draft", async () => {
     const download = deferred<Response>();
     const { view, handleRef, calls, countDraftSaves } = renderCompose({
@@ -1570,6 +1594,84 @@ describe("a signature picked in one tab", () => {
     await pickSignature("No signature");
     await waitFor(() => expect(textBody()?.value ?? "").not.toContain("Cheers"));
     expect(textBody()?.value).toContain("Quoted line");
+
+    cleanup();
+  }, 20000);
+});
+
+describe("editing a draft whose text is not loaded", () => {
+  const draftRow = draftMessage({
+    id: "draft-row",
+    body: "",
+    bodyOmitted: true,
+    hasSource: true,
+    mailboxPath: "Drafts",
+    imapUid: 7
+  });
+
+  it("does not open it empty, where the autosave would replace the stored text", async () => {
+    const errors: string[] = [];
+    const mirrors: ComposeMirror[] = [];
+    const rendered = renderCompose({
+      holdDraftSaves: false,
+      ensureMessageContent: async () => null,
+      reportError: (message) => errors.push(message),
+      onComposeMirrorChange: (mirror) => mirrors.push(mirror)
+    });
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("edit", draftRow);
+    });
+    // The test renders the modal even while the composer is closed.
+    await act(async () => {
+      fireEvent.change(subjectField(rendered.view)!, { target: { value: "Draft, changed" } });
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    });
+
+    expect(rendered.calls.filter((call) => call.url.includes("/drafts/save"))).toEqual([]);
+    expect(mirrors.at(-1)?.composeOpen).toBe(false);
+    expect(errors).toEqual([
+      "Failed to open composer: The text of this draft could not be loaded."
+    ]);
+
+    cleanup();
+  }, 20000);
+
+  it("leaves the mail being written open and usable", async () => {
+    const rendered = renderCompose({
+      holdDraftSaves: false,
+      ensureMessageContent: async () => null
+    });
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("new");
+    });
+    await act(async () => {
+      fireEvent.change(subjectField(rendered.view)!, { target: { value: "First mail" } });
+    });
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("edit", draftRow);
+    });
+
+    expect(subjectField(rendered.view)?.value).toBe("First mail");
+    expect(subjectField(rendered.view)?.closest("[inert]")).toBeNull();
+
+    cleanup();
+  }, 20000);
+
+  it("opens a draft that is really empty", async () => {
+    const mirrors: ComposeMirror[] = [];
+    const rendered = renderCompose({
+      holdDraftSaves: false,
+      ensureMessageContent: async () => ({ ...draftRow, bodyOmitted: undefined }),
+      onComposeMirrorChange: (mirror) => mirrors.push(mirror)
+    });
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("edit", draftRow);
+    });
+
+    expect(mirrors.at(-1)?.composeOpen).toBe(true);
+    expect(subjectField(rendered.view)?.value).toBe("Draft");
 
     cleanup();
   }, 20000);

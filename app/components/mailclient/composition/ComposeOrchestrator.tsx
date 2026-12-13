@@ -24,7 +24,7 @@ import {
   buildAccountMessageSourcePath,
   buildAccountSmtpSendPath
 } from "@/lib/accountApiPaths";
-import { hasHtmlContent } from "@/lib/ui/messageView";
+import { hasHtmlContent, isMessageContentMissing } from "@/lib/ui/messageView";
 import { useSyncedRef } from "@/lib/ui/latestRef";
 import type { NoticeInput } from "../types";
 import { createRandomId } from "../utils/clientHelpers";
@@ -1156,10 +1156,16 @@ function ComposeOrchestratorImpl(
     // A superseded open loads on but opens nothing.
     superseded.releaseOpenMail?.();
 
-    abortComposeAttachmentLoads();
-    resetComposeTranslation();
+    // The open mail keeps its downloads until another one takes its place: it
+    // stays open when that one cannot be loaded.
+    const replaceOpenMail = (...args: Parameters<typeof openComposeInternal>) => {
+      abortComposeAttachmentLoads();
+      resetComposeTranslation();
+      openComposeInternal(...args);
+    };
+
     if (!message) {
-      openComposeInternal(mode, undefined, asNew);
+      replaceOpenMail(mode, undefined, asNew);
       if (prefill) applyComposePrefill(prefill);
       return;
     }
@@ -1204,14 +1210,14 @@ function ComposeOrchestratorImpl(
           message: hydratedMessage
         } = await loadComposeSourceAttachments(messageWithDraftMetadata);
         if (isStale()) return;
-        openComposeInternal(mode, hydratedMessage, asNew, { preferredComposeTab });
+        replaceOpenMail(mode, hydratedMessage, asNew, { preferredComposeTab });
         setComposeAttachments(attachments);
         startComposeAttachmentLoads(messageWithDraftMetadata, deferred);
         return;
       }
 
       if (isStale()) return;
-      openComposeInternal(mode, messageWithDraftMetadata, asNew, { preferredComposeTab });
+      replaceOpenMail(mode, messageWithDraftMetadata, asNew, { preferredComposeTab });
     };
 
     try {
@@ -1225,7 +1231,12 @@ function ComposeOrchestratorImpl(
 
       const hydrated = await ensureMessageContent(resolved, { manual: true });
       if (isStale()) return;
-      await afterOpen(hydrated ?? resolved);
+      const source = hydrated ?? resolved;
+      // Opened without its text, the draft would be overwritten by the autosave.
+      if (mode === "edit" && !asNew && isMessageContentMissing(source)) {
+        throw new Error("The text of this draft could not be loaded.");
+      }
+      await afterOpen(source);
     } finally {
       if (!isStale()) composeInitRef.current.key = null;
     }
