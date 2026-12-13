@@ -1339,13 +1339,20 @@ export default function MailClient({
     });
     return map;
   }, [messages, activeAccountId]);
-  const messagePaneStateRef = useRef({ composeOpen, composeView, composeMode, viewMessage });
-  useSyncedRef(messagePaneStateRef, { composeOpen, composeView, composeMode, viewMessage });
+  // `viewMessage` keeps the thread it was opened with; a sync can regroup the
+  // loaded copy.
+  const messagePaneState = {
+    composeOpen,
+    composeView,
+    composeMode,
+    currentMessage: viewMessage ? messageById.get(viewMessage.id) ?? viewMessage : null
+  };
+  const messagePaneStateRef = useRef(messagePaneState);
+  useSyncedRef(messagePaneStateRef, messagePaneState);
   // Reads the pane state from a ref because callers may have awaited a server
   // lookup since the render they were created in.
   const openMessageInPane = useCallback((nextMessage: Message) => {
-    const { viewMessage: currentMessage, ...compose } = messagePaneStateRef.current;
-    if (shouldMinimizeComposerForMessage({ ...compose, currentMessage, nextMessage })) {
+    if (shouldMinimizeComposerForMessage({ ...messagePaneStateRef.current, nextMessage })) {
       composeHandleRef.current?.setComposeView("minimized");
     }
     setViewMessage(nextMessage);

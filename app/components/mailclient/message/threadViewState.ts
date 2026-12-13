@@ -81,6 +81,9 @@ export function getComposeThreadFocusMessageId(params: {
 
 type ThreadKeyFields = Pick<Message, "id" | "threadId" | "messageId">;
 
+export const getThreadKey = (message: ThreadKeyFields) =>
+  message.threadId ?? message.messageId ?? message.id;
+
 // Whether the composer has to get out of the way for `nextMessage` to be seen.
 export function shouldMinimizeComposerForMessage(params: {
   composeOpen: boolean;
@@ -95,9 +98,7 @@ export function shouldMinimizeComposerForMessage(params: {
   if (composeView === "modal" || composeMode === "new") return true;
   // A docked reply belongs to the thread on screen and stays while moving within it.
   if (composeMode !== "reply" && composeMode !== "replyAll") return false;
-  const threadKey = (message: ThreadKeyFields) =>
-    message.threadId ?? message.messageId ?? message.id;
-  return !currentMessage || threadKey(currentMessage) !== threadKey(nextMessage);
+  return !currentMessage || getThreadKey(currentMessage) !== getThreadKey(nextMessage);
 }
 
 export function doesCachedThreadCoverMessages(params: {
