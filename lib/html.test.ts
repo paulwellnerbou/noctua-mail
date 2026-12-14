@@ -267,6 +267,19 @@ describe("stripConditionalComments", () => {
     );
   });
 
+  it("leaves no stray --> when the revealed opener ends in a bare comment close", () => {
+    const html = [
+      '<div class="outer">',
+      '<!--[if !mso]>--><a href="https://example.com/download">Download</a><!--<![endif]-->',
+      '<!--[if !mso]> --><p>visible content</p><!--<![endif]-->',
+      "</div>"
+    ].join("");
+
+    expect(stripConditionalComments(html)).toBe(
+      '<div class="outer"><a href="https://example.com/download">Download</a><p>visible content</p></div>'
+    );
+  });
+
   it("preserves downlevel-hidden !mso content without leaving broken markers", () => {
     const html = [
       "<html><head>",
