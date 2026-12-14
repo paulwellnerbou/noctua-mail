@@ -183,7 +183,8 @@ import {
   needsThreadContentLoad,
   getComposeThreadFocusMessageId,
   getInlineComposePlacement,
-  getRenderedThreadMessages
+  getRenderedThreadMessages,
+  shouldMinimizeComposerForMessage
 } from "./mailclient/message/threadViewState";
 import RecipientAliasDialog from "./mailclient/RecipientAliasDialog";
 import AccountReloginDialog from "./mailclient/AccountReloginDialog";
@@ -1338,6 +1339,24 @@ export default function MailClient({
     });
     return map;
   }, [messages, activeAccountId]);
+  // `viewMessage` keeps the thread it was opened with; a sync can regroup the
+  // loaded copy.
+  const messagePaneState = {
+    composeOpen,
+    composeView,
+    composeMode,
+    currentMessage: viewMessage ? messageById.get(viewMessage.id) ?? viewMessage : null
+  };
+  const messagePaneStateRef = useRef(messagePaneState);
+  useSyncedRef(messagePaneStateRef, messagePaneState);
+  // Reads the pane state from a ref because callers may have awaited a server
+  // lookup since the render they were created in.
+  const openMessageInPane = useCallback((nextMessage: Message) => {
+    if (shouldMinimizeComposerForMessage({ ...messagePaneStateRef.current, nextMessage })) {
+      composeHandleRef.current?.setComposeView("minimized");
+    }
+    setViewMessage(nextMessage);
+  }, []);
   const jumpToMessageId = (messageId: string, source = "unknown") => {
     const normalized = messageId.trim();
     const lower = normalized.toLowerCase();
@@ -1367,7 +1386,7 @@ export default function MailClient({
       localMessageId: target.id,
       folderId: target.folderId
     });
-    setViewMessage(target);
+    openMessageInPane(target);
     const inCurrentFolder = filteredMessages.some((m) => m.id === target.id);
     if (inCurrentFolder) {
       selectionStore.setActiveId(target.id);
@@ -2684,10 +2703,6 @@ export default function MailClient({
 
   const handleBeforeSelectMessage = useCallback(
     (nextMessage: Message, currentMessage: Message | null) => {
-      const nextThreadKey = nextMessage.threadId ?? nextMessage.messageId ?? nextMessage.id;
-      const currentThreadKey = currentMessage
-        ? currentMessage.threadId ?? currentMessage.messageId ?? currentMessage.id
-        : "";
       setPendingSelectionCollapseMessageId(nextMessage.id);
       setPendingSelectionScrollMessageId(nextMessage.id);
       logListDebug("info", "selecting message", {
@@ -2697,26 +2712,15 @@ export default function MailClient({
         currentMessage: summarizeMessageForListDebug(currentMessage),
         nextMessage: summarizeMessageForListDebug(nextMessage)
       });
-      const shouldAutoMinimizeComposer =
-        composeOpen &&
-        composeView === "inline" &&
-        (composeMode === "new" || composeMode === "reply" || composeMode === "replyAll") &&
-        nextThreadKey !== currentThreadKey;
-      if (shouldAutoMinimizeComposer) {
-        composeHandleRef.current?.setComposeView("minimized");
-      }
-      setViewMessage(nextMessage);
+      openMessageInPane(nextMessage);
     },
     [
       activeAccountId,
       activeFolderId,
-      composeMode,
-      composeOpen,
-      composeView,
+      openMessageInPane,
       searchScope,
       setPendingSelectionCollapseMessageId,
-      setPendingSelectionScrollMessageId,
-      setViewMessage
+      setPendingSelectionScrollMessageId
     ]
   );
 
@@ -2830,11 +2834,12 @@ export default function MailClient({
   const showComposeModal = composeOpen && composeView === "modal";
   const showComposeMinimized = composeOpen && composeView === "minimized";
   const activeMessage = useMemo(() => {
-    if (composeOpen && composeMode === "new") return undefined;
+    // A new mail docked in the pane replaces the thread view.
+    if (showComposeInline && composeMode === "new") return undefined;
     if (!viewMessage) return undefined;
     if (viewMessage.accountId !== activeAccountId) return undefined;
     return filteredMessages.find((m) => m.id === viewMessage.id) ?? viewMessage;
-  }, [viewMessage, filteredMessages, composeOpen, composeMode, activeAccountId]);
+  }, [viewMessage, filteredMessages, showComposeInline, composeMode, activeAccountId]);
   const activeMessageRef = useRef<Message | null>(null);
   useSyncedRef(activeMessageRef, activeMessage ?? null);
   const activeMessageThreadKey = (() => {
@@ -3643,12 +3648,12 @@ export default function MailClient({
   const handleOpenCalendarMessage = (messageId: string) => {
     const msg = messageById.get(messageId) ?? null;
     if (msg) {
-      setViewMessage(msg);
+      openMessageInPane(msg);
       setActiveMessageId(messageId);
       return;
     }
     void resolveMessageByExternalMessageId(messageId, activeAccountId).then((resolved) => {
-      if (resolved) setViewMessage(resolved);
+      if (resolved) openMessageInPane(resolved);
     });
   };
 
@@ -4551,7 +4556,7 @@ export default function MailClient({
     if (!pending) return;
     const target = messageById.get(pending);
     if (!target) return;
-    setViewMessage(target);
+    openMessageInPane(target);
     const inCurrentFolder = filteredMessages.some((m) => m.id === target.id);
     if (inCurrentFolder) {
       selectionStore.setActiveId(target.id);
@@ -4565,7 +4570,7 @@ export default function MailClient({
         window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
       }
     }
-  }, [messageById, selectionStore, filteredMessages]);
+  }, [messageById, openMessageInPane, selectionStore, filteredMessages]);
 
   useEffect(() => {
     const pending = pendingJumpMessageIdRef.current;
@@ -4598,14 +4603,14 @@ export default function MailClient({
     void (async () => {
       const resolved = await resolveMessageByExternalMessageIdRef.current?.(pending, activeAccountId);
       if (resolved) {
-        setViewMessage(resolved);
+        openMessageInPane(resolved);
         pendingJumpMessageIdRef.current = null;
         pendingJumpAccountIdRef.current = null;
         pendingJumpRefreshKeyRef.current = "";
         clearNotificationDeepLink(pending);
       }
     })();
-  }, [accounts, activeAccountId, authState, messageByMessageId, switchAccount]);
+  }, [accounts, activeAccountId, authState, messageByMessageId, openMessageInPane, switchAccount]);
 
   const scrollActiveMessageIntoView = useCallback((behavior: ScrollBehavior) => {
     if (!activeMessageId) return false;
@@ -4950,7 +4955,7 @@ export default function MailClient({
           localMessageId: resolved.id,
           folderId: resolved.folderId
         });
-        setViewMessage(resolved);
+        openMessageInPane(resolved);
         return;
       }
       console.warn("[noctua][reminder-link] message not found on server", {
