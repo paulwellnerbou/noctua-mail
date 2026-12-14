@@ -1614,6 +1614,22 @@ export default function MailClient({
     ]
   );
 
+  const dropPendingJump = useCallback(() => {
+    pendingJumpMessageIdRef.current = null;
+    pendingJumpAccountIdRef.current = null;
+    pendingJumpRefreshKeyRef.current = "";
+  }, []);
+
+  const leaveOpenMail = useCallback(async () => {
+    const composer = composeHandleRef.current;
+    if (!composer) return () => {};
+    const release = await composer.leaveOpenMail();
+    // A jump to a mail of the other account would ask for the switch again
+    // each time the message list changes.
+    if (!release) dropPendingJump();
+    return release;
+  }, [dropPendingJump]);
+
   // useAccountController: manages account/folder CRUD and initial data load
   const {
     loadInitialData,
@@ -1636,6 +1652,7 @@ export default function MailClient({
     reportError,
     refreshFolders,
     runSyncJob,
+    leaveOpenMail,
     setAccounts,
     setActiveAccountId,
     setFolders,
@@ -4580,9 +4597,7 @@ export default function MailClient({
       pendingJumpAccountIdRef.current = null;
     }
     if (jumpToMessageId(pending, "pending-jump-effect")) {
-      pendingJumpMessageIdRef.current = null;
-      pendingJumpAccountIdRef.current = null;
-      pendingJumpRefreshKeyRef.current = "";
+      dropPendingJump();
       clearNotificationDeepLink(pending);
       return;
     }
@@ -4599,13 +4614,11 @@ export default function MailClient({
       const resolved = await resolveMessageByExternalMessageIdRef.current?.(pending, activeAccountId);
       if (resolved) {
         setViewMessage(resolved);
-        pendingJumpMessageIdRef.current = null;
-        pendingJumpAccountIdRef.current = null;
-        pendingJumpRefreshKeyRef.current = "";
+        dropPendingJump();
         clearNotificationDeepLink(pending);
       }
     })();
-  }, [accounts, activeAccountId, authState, messageByMessageId, switchAccount]);
+  }, [accounts, activeAccountId, authState, dropPendingJump, messageByMessageId, switchAccount]);
 
   const scrollActiveMessageIntoView = useCallback((behavior: ScrollBehavior) => {
     if (!activeMessageId) return false;
@@ -5350,6 +5363,8 @@ export default function MailClient({
           startEditAccount,
           deleteAccount,
           switchAccount: (accountId: string) => {
+            // It would lead back to the account of its mail.
+            dropPendingJump();
             void switchAccount(accountId);
           },
           syncAccount,

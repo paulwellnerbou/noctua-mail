@@ -108,6 +108,12 @@ export type ComposeOrchestratorHandle = {
   /** Reset all compose state — used when the active account changes. */
   resetSession: () => void;
   /**
+   * Save the mail being written before the active account changes. It takes no
+   * input until the returned release is called. Null when it has to stay open,
+   * which the user is told.
+   */
+  leaveOpenMail: () => Promise<(() => void) | null>;
+  /**
    * Open the compose surface. Hydrates attachments for edit/forward modes and
    * picks the preferred tab from the per-message tab state before handing off
    * to the underlying controller. When `prefill` is provided (only honored for
@@ -1267,6 +1273,17 @@ function ComposeOrchestratorImpl(
           ? "moved to its own window"
           : null;
 
+  const reportBusyOpenMail = () => {
+    const busyBeing = composeOpen ? openMailBusyBeing() : null;
+    if (!busyBeing) return false;
+    pushNotice({
+      type: "info",
+      title: `The mail you are writing is still being ${busyBeing}`,
+      description: "Try again in a moment."
+    });
+    return true;
+  };
+
   const holdOpenMail = () => {
     if (replacementsRef.current === 0) rememberComposerFocus();
     replacementsRef.current += 1;
@@ -1329,6 +1346,19 @@ function ComposeOrchestratorImpl(
     return openMailSaveRef.current;
   };
 
+  const leaveOpenMail = async () => {
+    if (reportBusyOpenMail()) return null;
+    // Also without an open mail: one opened meanwhile is closed by the switch.
+    const release = holdOpenMail();
+    let saved = false;
+    try {
+      saved = await saveOpenMail();
+    } finally {
+      if (!saved) release();
+    }
+    return saved ? release : null;
+  };
+
   // Most UI entry points intentionally open compose fire-and-forget. Keep that
   // public action rejection-safe while allowing the detached-window bootstrap
   // below to observe initialization failures and replace its loading surface
@@ -1348,18 +1378,8 @@ function ComposeOrchestratorImpl(
         if (composeView === "minimized") setComposeView("modal");
         return;
       }
-      if (composeOpen) {
-        const busyBeing = openMailBusyBeing();
-        if (busyBeing) {
-          pushNotice({
-            type: "info",
-            title: `The mail you are writing is still being ${busyBeing}`,
-            description: "Try again in a moment."
-          });
-          return;
-        }
-        releases.push(holdOpenMail());
-      }
+      if (reportBusyOpenMail()) return;
+      if (composeOpen) releases.push(holdOpenMail());
       if (message) releases.push(announceOpening(message));
       if (!(await saveOpenMail())) return;
       await initializeCompose(mode, message, asNew, prefill, release);
@@ -1662,6 +1682,7 @@ function ComposeOrchestratorImpl(
         resetComposeSession(composeRef.current);
         resetComposeTranslation();
       },
+      leaveOpenMail,
       openCompose,
       openDetachedCompose,
       setComposeView

@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   buildAccountApiPath,
   buildAccountFolderDeletePath,
@@ -52,6 +52,11 @@ export type UseAccountControllerParams = {
     mode?: SyncMode;
     fullSyncReason?: string;
   }) => Promise<SyncJobResult>;
+  /**
+   * Saves the mail being written and holds it until the returned release is
+   * called. Null when it has to stay open, and the account with it.
+   */
+  leaveOpenMail: () => Promise<(() => void) | null>;
   // State setters owned by MailClient
   setAccounts: React.Dispatch<React.SetStateAction<Account[]>>;
   setActiveAccountId: React.Dispatch<React.SetStateAction<string>>;
@@ -97,6 +102,7 @@ export function useAccountController({
   reportError,
   refreshFolders,
   runSyncJob,
+  leaveOpenMail,
   setAccounts,
   setActiveAccountId,
   setFolders,
@@ -214,11 +220,24 @@ export function useAccountController({
     ]
   );
 
+  // The account of the latest switch that is still under way.
+  const switchingToRef = useRef<string | null>(null);
+
+  /** Resolves to whether the switch was made. */
   const switchAccount = useCallback(
-    async (nextAccountId: string) => {
+    async (nextAccountId: string, options?: { activeAccountDeleted?: boolean }) => {
       const normalizedAccountId = nextAccountId.trim();
-      if (!normalizedAccountId || normalizedAccountId === activeAccountId) return;
+      if (!normalizedAccountId || normalizedAccountId === activeAccountId) return false;
+      if (switchingToRef.current === normalizedAccountId) return false;
+      switchingToRef.current = normalizedAccountId;
+      let releaseOpenMail: (() => void) | null = null;
+      let switchedAccountId: string;
       try {
+        // A deleted account has no drafts folder left to save to.
+        if (!options?.activeAccountDeleted) {
+          releaseOpenMail = await leaveOpenMail();
+          if (!releaseOpenMail || switchingToRef.current !== normalizedAccountId) return false;
+        }
         const response = await apiFetch("/api/auth/switch-account", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -226,12 +245,12 @@ export function useAccountController({
         });
         if (!response.ok) {
           reportError(await readErrorMessage(response));
-          return;
+          return false;
         }
         const payload = (await response.json().catch(() => null)) as {
           accountId?: string;
         } | null;
-        const switchedAccountId = resolveSwitchedAccountId(payload, normalizedAccountId);
+        switchedAccountId = resolveSwitchedAccountId(payload, normalizedAccountId);
         setExceptionEntries([]);
         setMessageListError(null);
         setMessages([]);
@@ -248,14 +267,20 @@ export function useAccountController({
         setActiveFolderId("");
         setLastFolderId("");
         setActiveAccountId(switchedAccountId);
-        await loadInitialData({ skipAuthCheck: true, preferredAccountId: switchedAccountId });
       } catch {
         reportError("Failed to switch account.");
+        return false;
+      } finally {
+        releaseOpenMail?.();
+        if (switchingToRef.current === normalizedAccountId) switchingToRef.current = null;
       }
+      await loadInitialData({ skipAuthCheck: true, preferredAccountId: switchedAccountId });
+      return true;
     },
     [
       activeAccountId,
       apiFetch,
+      leaveOpenMail,
       loadInitialData,
       readErrorMessage,
       reportError,
@@ -306,8 +331,7 @@ export function useAccountController({
       setManageOpen(false);
       setEditingAccount(null);
       if (isNew) {
-        await switchAccount(newAccountId);
-        await refreshFolders(newAccountId);
+        if (await switchAccount(newAccountId)) await refreshFolders(newAccountId);
         try {
           await runSyncJob({
             accountId: newAccountId,
@@ -369,7 +393,9 @@ export function useAccountController({
       setAccounts(nextAccounts);
       const nextAccountId = nextAccounts[0]?.id ?? "";
       if (nextAccountId) {
-        await switchAccount(nextAccountId);
+        await switchAccount(nextAccountId, {
+          activeAccountDeleted: accountId === activeAccountId
+        });
       } else {
         setActiveAccountId("");
       }

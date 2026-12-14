@@ -1296,6 +1296,106 @@ describe("starting a mail while another is being written", () => {
   }, 20000);
 });
 
+describe("leaving the open mail for another account", () => {
+  async function writeMail(rendered: ReturnType<typeof renderCompose>) {
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("new");
+    });
+    await act(async () => {
+      fireEvent.change(subjectField(rendered.view)!, { target: { value: "First mail" } });
+    });
+  }
+  const leave = async (rendered: ReturnType<typeof renderCompose>) => {
+    let release: (() => void) | null | undefined;
+    await act(async () => {
+      release = await rendered.handleRef.current?.leaveOpenMail();
+    });
+    return release;
+  };
+  const takesNoInput = (rendered: ReturnType<typeof renderCompose>) =>
+    Boolean(subjectField(rendered.view)?.closest("[inert]"));
+
+  it("saves what was typed since the last auto-save, then takes no input until it is released", async () => {
+    const rendered = renderCompose({ holdDraftSaves: false });
+    await writeMail(rendered);
+    expect(rendered.countDraftSaves()).toBe(0);
+
+    const release = await leave(rendered);
+
+    const saves = rendered.calls.filter((call) => call.url.includes("/drafts/save"));
+    expect(saves).toHaveLength(1);
+    expect(saves[0].url).toContain("acc-test");
+    expect(saves[0].body).toMatchObject({ subject: "First mail" });
+    expect(takesNoInput(rendered)).toBe(true);
+
+    await act(async () => release?.());
+    expect(takesNoInput(rendered)).toBe(false);
+
+    cleanup();
+  }, 20000);
+
+  it("stays when it cannot be saved", async () => {
+    const errors: string[] = [];
+    const rendered = renderCompose({
+      holdDraftSaves: false,
+      draftSaveResponse: () => new Response(JSON.stringify({ ok: false }), { status: 503 }),
+      reportError: (message) => errors.push(message)
+    });
+    await writeMail(rendered);
+
+    expect(await leave(rendered)).toBeNull();
+    expect(errors).toContain("The mail you are writing could not be saved, so it stays open.");
+    expect(subjectField(rendered.view)?.value).toBe("First mail");
+    expect(takesNoInput(rendered)).toBe(false);
+
+    cleanup();
+  }, 20000);
+
+  it("stays while it is sent: a failed send leaves the text only in the composer", async () => {
+    const notices: NoticeInput[] = [];
+    const smtp = deferred<Response>();
+    const rendered = renderCompose({
+      holdDraftSaves: false,
+      smtpResponse: () => smtp.promise,
+      pushNotice: (notice) => notices.push(notice)
+    });
+    await writeMail(rendered);
+    await act(async () => {
+      fireEvent.change(rendered.view.baseElement.querySelector("#compose-modal-to")!, {
+        target: { value: "someone@example.test" }
+      });
+    });
+    await act(async () => {
+      fireEvent.click(rendered.sendButton()!);
+    });
+
+    expect(await leave(rendered)).toBeNull();
+    expect(notices.map((notice) => notice.title)).toEqual([
+      "The mail you are writing is still being sent"
+    ]);
+
+    await act(async () => {
+      smtp.resolve(new Response("{}", { status: 503 }));
+    });
+    expect(subjectField(rendered.view)?.value).toBe("First mail");
+    expect(await leave(rendered)).toBeFunction();
+
+    cleanup();
+  }, 20000);
+
+  it("saves nothing when nothing was written", async () => {
+    const rendered = renderCompose({ holdDraftSaves: false });
+    expect(await leave(rendered)).toBeFunction();
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("new");
+    });
+    expect(await leave(rendered)).toBeFunction();
+    expect(rendered.countDraftSaves()).toBe(0);
+
+    cleanup();
+  }, 20000);
+});
+
 describe("a signature picked in one tab", () => {
   function renderWithSignature() {
     const rendered = renderCompose({

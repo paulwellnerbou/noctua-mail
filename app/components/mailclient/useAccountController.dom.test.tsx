@@ -1,0 +1,173 @@
+// Runs only under `bun run test:dom`, which preloads lib/testSetupDom.ts.
+import { afterEach, describe, expect, it } from "bun:test";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { useState } from "react";
+import type { Account } from "@/lib/data";
+import { useAccountController, type UseAccountControllerParams } from "./useAccountController";
+
+afterEach(cleanup);
+
+type LeaveOpenMail = UseAccountControllerParams["leaveOpenMail"];
+
+const account = (id: string) => ({ id, name: id, email: `${id}@example.test` }) as Account;
+
+const jsonResponse = (body: unknown) =>
+  new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+
+const ignore = () => {};
+
+/** What these tests do not look at. The hook needs it to keep its identity between renders. */
+const otherParams = {
+  accountFolders: [],
+  activeFolderId: "",
+  deletingFolderIds: new Set<string>(),
+  readErrorMessage: async () => "error",
+  reportError: ignore,
+  runSyncJob: async () => ({}),
+  setFolders: ignore,
+  setAuthState: ignore,
+  setCurrentUser: ignore,
+  setInitialDataReady: ignore,
+  setInitialFoldersLoadedAccountId: ignore,
+  setSessionTtlSeconds: ignore,
+  setMessages: ignore,
+  setMessagesPage: ignore,
+  setHasMoreMessages: ignore,
+  setTotalMessages: ignore,
+  setActiveMessageId: ignore,
+  setViewMessage: ignore,
+  setActiveFolderId: ignore,
+  setQuery: ignore,
+  setSearchScope: ignore,
+  setSearchFields: ignore,
+  setSearchBadges: ignore,
+  setActiveVirtualFolderId: ignore,
+  defaultSearchFields: {},
+  defaultSearchBadges: {},
+  setLastFolderId: ignore,
+  setMessageListError: ignore,
+  setExceptionEntries: ignore,
+  setManageOpen: ignore,
+  setManageTab: ignore,
+  setEditingAccount: ignore,
+  setDeletingFolderIds: ignore
+} as unknown as Omit<
+  UseAccountControllerParams,
+  | "activeAccountId"
+  | "setActiveAccountId"
+  | "accounts"
+  | "setAccounts"
+  | "apiFetch"
+  | "refreshFolders"
+  | "leaveOpenMail"
+>;
+
+/** A server with the accounts acc-a, acc-b and acc-c, of which acc-a is active. */
+async function renderController(leaveOpenMail: LeaveOpenMail) {
+  const switches: string[] = [];
+  const folderRefreshes: Array<string | undefined> = [];
+  let serverAccounts = [account("acc-a"), account("acc-b"), account("acc-c")];
+  let sessionAccountId = "acc-a";
+  const apiFetch: UseAccountControllerParams["apiFetch"] = async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (url === "/api/auth/me") return jsonResponse({ accountId: sessionAccountId });
+    if (url === "/api/auth/switch-account") {
+      sessionAccountId = (JSON.parse(String(init?.body)) as { accountId: string }).accountId;
+      switches.push(sessionAccountId);
+      return jsonResponse({ ok: true, accountId: sessionAccountId });
+    }
+    if (method === "DELETE") {
+      serverAccounts = serverAccounts.filter((item) => !url.includes(item.id));
+      return jsonResponse({ ok: true });
+    }
+    if (method === "POST" && url === "/api/accounts") {
+      serverAccounts = [...serverAccounts, account("acc-new")];
+      return jsonResponse({ id: "acc-new" });
+    }
+    return jsonResponse(url === "/api/accounts" ? serverAccounts : []);
+  };
+  const refreshFolders: UseAccountControllerParams["refreshFolders"] = async (accountId) => {
+    folderRefreshes.push(accountId);
+    return [];
+  };
+  const { result } = renderHook(() => {
+    const [activeAccountId, setActiveAccountId] = useState("acc-a");
+    const [accounts, setAccounts] = useState(serverAccounts);
+    const controller = useAccountController({
+      ...otherParams,
+      activeAccountId,
+      setActiveAccountId,
+      accounts,
+      setAccounts,
+      apiFetch,
+      refreshFolders,
+      leaveOpenMail
+    });
+    return { activeAccountId, ...controller };
+  });
+  await act(async () => {});
+  return { result, switches, folderRefreshes };
+}
+
+describe("switching accounts while a mail is being written", () => {
+  it("switches once the mail is saved, and then lets go of it", async () => {
+    const saved = Promise.withResolvers<() => void>();
+    let releases = 0;
+    const { result, switches } = await renderController(() => saved.promise);
+
+    await act(async () => {
+      void result.current.switchAccount("acc-b");
+    });
+    expect(switches).toEqual([]);
+    expect(result.current.activeAccountId).toBe("acc-a");
+
+    await act(async () => saved.resolve(() => (releases += 1)));
+    expect(switches).toEqual(["acc-b"]);
+    expect(result.current.activeAccountId).toBe("acc-b");
+    expect(releases).toBe(1);
+  });
+
+  it("stays in the account when the mail has to stay open", async () => {
+    const { result, switches } = await renderController(async () => null);
+    let switched: boolean | undefined;
+    await act(async () => {
+      switched = await result.current.switchAccount("acc-b");
+    });
+    expect(switched).toBe(false);
+    expect(switches).toEqual([]);
+    expect(result.current.activeAccountId).toBe("acc-a");
+  });
+
+  it("switches once, to the account asked for last", async () => {
+    const saved = Promise.withResolvers<() => void>();
+    const { result, switches } = await renderController(() => saved.promise);
+    await act(async () => {
+      void result.current.switchAccount("acc-b");
+      void result.current.switchAccount("acc-c");
+      void result.current.switchAccount("acc-c");
+    });
+    await act(async () => saved.resolve(ignore));
+    expect(switches).toEqual(["acc-c"]);
+    expect(result.current.activeAccountId).toBe("acc-c");
+  });
+
+  it("leaves a deleted account without saving to it", async () => {
+    let asked = 0;
+    const { result, switches } = await renderController(async () => {
+      asked += 1;
+      return null;
+    });
+    await act(() => result.current.deleteAccount("acc-a"));
+    expect(asked).toBe(0);
+    expect(switches).toEqual(["acc-b"]);
+    expect(result.current.activeAccountId).toBe("acc-b");
+  });
+
+  it("keeps the folders on screen when a new account is added but not switched to", async () => {
+    const { result, folderRefreshes } = await renderController(async () => null);
+    await act(() => result.current.saveAccount(account("acc-unsaved")));
+    expect(result.current.activeAccountId).toBe("acc-a");
+    expect(folderRefreshes).toEqual([]);
+  });
+});
