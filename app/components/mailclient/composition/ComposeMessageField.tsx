@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Collapsible from "@radix-ui/react-collapsible";
 import { CaretRightIcon, ChevronDownIcon } from "@radix-ui/react-icons";
 import { Button, DropdownMenu, Flex, Select, Tabs, Text } from "@radix-ui/themes";
@@ -28,7 +28,7 @@ import composeStyles from "./Compose.module.css";
 import styles from "./ComposeMessageField.module.css";
 import ComposeInviteSection from "./ComposeInviteSection";
 import ComposeImageDropMenu from "./ComposeImageDropMenu";
-import { currentComposeBody } from "./useComposeState";
+import { cancelPendingBodyUpdate, currentComposeBody } from "./useComposeState";
 
 // @lexical/* (~5 MB of packages) only mounts when the user switches to the
 // HTML compose tab — keep it out of the initial MailClient chunk.
@@ -196,6 +196,47 @@ export default function ComposeMessageField({
   // composeEditorReset) between the Embed click and the editor remount discards
   // the queued images instead of flushing them into the fresh draft.
   const pendingEmbedRef = useRef<{ files: File[]; session: number } | null>(null);
+
+  const pendingBodyUpdateRef = useRef<{ timer: NodeJS.Timeout; apply: () => void } | null>(null);
+  const updateBodyAfterPause = (update: () => void) => {
+    cancelPendingBodyUpdate(composeBodyDebounceRef);
+    const now = Date.now();
+    const apply = () => {
+      composeBodyDebounceRef.current = null;
+      update();
+      composeBodyLastUpdateRef.current = now;
+    };
+    if (now - composeBodyLastUpdateRef.current >= 10000) {
+      apply();
+      return;
+    }
+    const timer = setTimeout(apply, 2000);
+    composeBodyDebounceRef.current = timer;
+    pendingBodyUpdateRef.current = { timer, apply };
+  };
+
+  // Minimizing the composer or moving it between the thread and the modal
+  // takes the text field away, and with it the only copy of what was typed
+  // since the last update.
+  useLayoutEffect(
+    () => () => {
+      const pending = pendingBodyUpdateRef.current;
+      // Cancelled, applied, or replaced by one of another field.
+      if (!pending || pending.timer !== composeBodyDebounceRef.current) return;
+      clearTimeout(pending.timer);
+      pending.apply();
+    },
+    [composeBodyDebounceRef]
+  );
+
+  // The field that replaces it is rendered before that update and only takes
+  // its first value.
+  // eslint-disable-next-line react-hooks/refs
+  const bodyUpdatePending = composeBodyDebounceRef.current !== null;
+  // eslint-disable-next-line react-hooks/refs
+  const textToEdit = bodyUpdatePending ? currentComposeBody(composeTextRef, composeBody) : composeBody;
+  // eslint-disable-next-line react-hooks/refs
+  const markdownToEdit = bodyUpdatePending ? composeMarkdownRef.current : composeMarkdown;
 
   const flushPendingEmbed = useCallback(() => {
     const pending = pendingEmbedRef.current;
@@ -551,34 +592,13 @@ export default function ComposeMessageField({
               id="compose-text-body"
               name="compose_body"
               textareaRef={composeTextRef}
-              defaultValue={composeBody}
+              defaultValue={textToEdit}
               onChange={(event) => {
                 composeDirtyRef.current = true;
                 composeLastEditedRef.current = "text";
 
-                const now = Date.now();
-                const timeSinceLastUpdate = now - composeBodyLastUpdateRef.current;
                 const nextValue = event.target.value;
-
-                const updateState = () => {
-                  setComposeBody(nextValue);
-                  composeBodyLastUpdateRef.current = now;
-                };
-
-                if (timeSinceLastUpdate >= 10000) {
-                  if (composeBodyDebounceRef.current) {
-                    clearTimeout(composeBodyDebounceRef.current);
-                    composeBodyDebounceRef.current = null;
-                  }
-                  updateState();
-                } else {
-                  if (composeBodyDebounceRef.current) {
-                    clearTimeout(composeBodyDebounceRef.current);
-                  }
-                  composeBodyDebounceRef.current = setTimeout(() => {
-                    updateState();
-                  }, 2000);
-                }
+                updateBodyAfterPause(() => setComposeBody(nextValue));
               }}
             />
           </div>
@@ -602,35 +622,13 @@ export default function ComposeMessageField({
         <div className={`${styles.composeWriting} ${styles.composeWritingMarkdown}`}>
           <ComposeMarkdownEditor
             key={`markdown-body-${composeEditorReset}`}
-            value={composeMarkdown}
+            value={markdownToEdit}
             resetKey={composeEditorReset}
             onChange={(nextMd) => {
               composeMarkdownRef.current = nextMd;
               composeDirtyRef.current = true;
               composeLastEditedRef.current = "markdown";
-
-              const now = Date.now();
-              const timeSinceLastUpdate = now - composeBodyLastUpdateRef.current;
-
-              const updateState = () => {
-                setComposeMarkdown(nextMd);
-                composeBodyLastUpdateRef.current = now;
-              };
-
-              if (timeSinceLastUpdate >= 10000) {
-                if (composeBodyDebounceRef.current) {
-                  clearTimeout(composeBodyDebounceRef.current);
-                  composeBodyDebounceRef.current = null;
-                }
-                updateState();
-              } else {
-                if (composeBodyDebounceRef.current) {
-                  clearTimeout(composeBodyDebounceRef.current);
-                }
-                composeBodyDebounceRef.current = setTimeout(() => {
-                  updateState();
-                }, 2000);
-              }
+              updateBodyAfterPause(() => setComposeMarkdown(nextMd));
             }}
           />
         </div>
