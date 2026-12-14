@@ -24,6 +24,7 @@ export function stripConditionalComments(input: string) {
   //   * `[if !X]` (leading `!`) — keep the inner content. Appears in both
   //     the downlevel-hidden form `<!--[if !X]>...<![endif]-->` and the
   //     downlevel-revealed form `<!--[if !X]><!-->...<!--<![endif]-->`.
+  //     The revealed opener may also end in `<!---->` or a bare `-->`.
   //
   // Some senders (eBay) place a `[if X]` block *inside* an `[if !X]` revealed
   // wrapper, so a single non-greedy regex spanning both can latch onto the
@@ -35,7 +36,7 @@ export function stripConditionalComments(input: string) {
       ""
     )
     .replace(
-      /<!--\s*\[if\s*![^\]]+\]\s*>\s*(?:<!-->|<!--\s*-->|<!---->)?/gi,
+      /<!--\s*\[if\s*![^\]]+\]\s*>\s*(?:(?:<!--\s*|<!)?-->)?/gi,
       ""
     )
     .replace(/(?:<!--\s*)?<!\s*\[endif\s*\]\s*-->/gi, "");
