@@ -33,38 +33,50 @@ export function upsertThreadInCache(
 }
 
 /**
- * Merge a freshly-hydrated message into the cached thread resolved for it
- * via `message.threadId ?? message.messageId ?? message.id`. If that
- * cached thread does not already contain the message's id, the message
- * is appended so newly-arrived messages become visible without a full
- * refetch.
+ * A list row leaves the body out and must not take it away from an entry that
+ * has it. Any other message brings its own content, even when that is empty.
+ */
+function mergeIntoCachedMessage(cached: Message, message: Message): Message {
+  const { body, htmlBody, attachments, bodyOmitted } = message.bodyOmitted ? cached : message;
+  return {
+    ...cached,
+    ...message,
+    body,
+    htmlBody,
+    attachments: attachments ?? cached.attachments,
+    bodyOmitted,
+    groupKey: cached.groupKey ?? message.groupKey
+  };
+}
+
+/**
+ * Merge a message into every cached thread that shows it: a thread built from
+ * reply references can hold messages whose own threadId differs from its key.
+ * The cached thread resolved via
+ * `message.threadId ?? message.messageId ?? message.id` gets the message
+ * appended if it is not there yet, so newly-arrived messages become visible
+ * without a full refetch.
  *
- * Returns the previous map unchanged when no cached thread exists for
- * the resolved key (callers rely on reference equality to skip
- * re-renders).
+ * Returns the previous map unchanged when no cached thread is affected
+ * (callers rely on reference equality to skip re-renders).
  */
 export function updateThreadCacheWithMessageMap(
   prev: ThreadContentMap,
   message: Message
 ): ThreadContentMap {
-  const threadId = message.threadId ?? message.messageId ?? message.id;
-  if (!threadId) return prev;
-  const cached = prev[threadId];
-  if (!cached || cached.length === 0) return prev;
-  let updated = false;
-  let found = false;
-  const nextThread = cached.map((item) => {
-    if (item.id !== message.id) return item;
-    found = true;
-    updated = true;
-    return { ...item, ...message, groupKey: item.groupKey ?? message.groupKey };
+  const ownThreadId = message.threadId ?? message.messageId ?? message.id;
+  let next = prev;
+  Object.entries(prev).forEach(([threadId, items]) => {
+    if (items.some((item) => item.id === message.id)) {
+      const merged = items.map((item) =>
+        item.id === message.id ? mergeIntoCachedMessage(item, message) : item
+      );
+      next = { ...next, [threadId]: merged };
+    } else if (threadId === ownThreadId && items.length > 0) {
+      next = { ...next, [threadId]: [...items, message] };
+    }
   });
-  if (!found) {
-    updated = true;
-    nextThread.push({ ...message, groupKey: message.groupKey });
-  }
-  if (!updated) return prev;
-  return { ...prev, [threadId]: nextThread };
+  return next;
 }
 
 /**

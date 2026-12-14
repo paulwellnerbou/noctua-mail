@@ -1,7 +1,7 @@
 import React from "react";
 import type { Message } from "@/lib/data";
 import { Text } from "@radix-ui/themes";
-import { needsMessageContentHydration } from "@/lib/ui/messageView";
+import { isMessageContentMissing } from "@/lib/ui/messageView";
 import ThreadMessageCard from "./ThreadMessageCard";
 import type { ThreadMessageCardProps } from "./ThreadMessageCard";
 import { getRenderedThreadMessages } from "./threadViewState";
@@ -44,14 +44,6 @@ export default function ThreadView({
             activeThreadId && threadContentLoading === activeThreadId
           );
           const activeThreadError = activeThreadId ? threadContentErrorById[activeThreadId] : "";
-          const activeMessageFromThread =
-            activeThread.find((item) => item.id === activeMessage.id) ?? activeMessage;
-          const activeMessageBodyLoading =
-            isThreadLoading && needsMessageContentHydration(activeMessageFromThread);
-          const activeMessageBodyError =
-            !isThreadLoading &&
-            Boolean(activeThreadError) &&
-            needsMessageContentHydration(activeMessageFromThread);
           const visibleThread = getRenderedThreadMessages({
             activeMessage,
             activeThread,
@@ -65,6 +57,7 @@ export default function ThreadView({
           return (
             <>
               {visibleThread.map((message) => {
+                const contentMissing = isMessageContentMissing(message);
                 const isCompactCollapsed =
                   threadViewMode === "compact" && Boolean(collapsedMessages[message.id]);
                 return (
@@ -74,11 +67,9 @@ export default function ThreadView({
                 >
                   <ThreadMessageCard
                     message={message}
-                    bodyLoading={activeMessageBodyLoading && message.id === activeMessageFromThread.id}
+                    bodyLoading={isThreadLoading && contentMissing}
                     bodyLoadError={
-                      activeMessageBodyError && message.id === activeMessageFromThread.id
-                        ? activeThreadError
-                        : null
+                      !isThreadLoading && contentMissing ? activeThreadError || null : null
                     }
                     {...messageCardProps}
                   />

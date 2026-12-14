@@ -1,4 +1,5 @@
 import type { Message } from "@/lib/data";
+import { isMessageContentMissing } from "@/lib/ui/messageView";
 import type { ComposeMode, ComposeView } from "../composition/composeTypes";
 
 export function getVisibleThreadMessages(params: {
@@ -42,7 +43,9 @@ export function getRenderedThreadMessages(params: {
   // message — `activeThread` may still contain siblings (from the
   // `threadContentById` cache or threadId matches in the visible list).
   const showOnlyActiveMessage = !supportsThreads || (isThreadLoading && !hasFullThread);
-  const baseThread = showOnlyActiveMessage
+  // A mail opened from outside the current list has no local thread to show
+  // until its content is there.
+  const baseThread = showOnlyActiveMessage || activeThread.length === 0
     ? [activeThread.find((item) => item.id === activeMessage.id) ?? activeMessage]
     : activeThread;
   return getVisibleThreadMessages({ activeThread: baseThread, showComposeInline, composeDraftId });
@@ -109,4 +112,22 @@ export function doesCachedThreadCoverMessages(params: {
   if (activeThread.length === 0) return true;
   const cachedIds = new Set((cachedThread ?? []).map((message) => message.id));
   return activeThread.every((message) => cachedIds.has(message.id));
+}
+
+/**
+ * Whether the thread has to be requested. A cached open mail that still lacks
+ * its content counts too: a sync may have stored it in the meantime.
+ */
+export function needsThreadContentLoad(params: {
+  activeMessage: Message;
+  localThread: Message[];
+  supportsThreads: boolean;
+  cachedThread?: Message[];
+}) {
+  const { activeMessage, localThread, supportsThreads, cachedThread } = params;
+  const cachedActive = cachedThread?.find((message) => message.id === activeMessage.id);
+  if (!cachedActive || isMessageContentMissing(cachedActive)) return true;
+  return (
+    supportsThreads && !doesCachedThreadCoverMessages({ activeThread: localThread, cachedThread })
+  );
 }

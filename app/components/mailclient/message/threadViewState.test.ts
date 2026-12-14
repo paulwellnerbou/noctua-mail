@@ -6,6 +6,7 @@ import {
   getInlineComposePlacement,
   getRenderedThreadMessages,
   getVisibleThreadMessages,
+  needsThreadContentLoad,
   shouldMinimizeComposerForMessage
 } from "./threadViewState";
 
@@ -292,5 +293,66 @@ describe("shouldMinimizeComposerForMessage", () => {
         nextMessage: other
       })
     ).toBe(false);
+  });
+});
+
+describe("needsThreadContentLoad", () => {
+  const open = makeMessage({ id: "open", body: "", bodyOmitted: true });
+  const loaded = makeMessage({ id: "open", body: "Hello" });
+  const params = { activeMessage: open, localThread: [open], supportsThreads: true };
+
+  it("loads a thread that is not cached or does not hold the open mail", () => {
+    expect(needsThreadContentLoad(params)).toBe(true);
+    expect(
+      needsThreadContentLoad({ ...params, cachedThread: [makeMessage({ id: "other" })] })
+    ).toBe(true);
+  });
+
+  it("skips a cached thread, also when the open mail is really empty", () => {
+    expect(needsThreadContentLoad({ ...params, cachedThread: [loaded] })).toBe(false);
+    expect(
+      needsThreadContentLoad({
+        ...params,
+        cachedThread: [makeMessage({ id: "open", body: "", hasSource: true })]
+      })
+    ).toBe(false);
+  });
+
+  it("loads again while the cached open mail lacks its content", () => {
+    expect(needsThreadContentLoad({ ...params, cachedThread: [open] })).toBe(true);
+    const neverDownloaded = makeMessage({
+      id: "open",
+      body: "",
+      hasSource: false,
+      mailboxPath: "INBOX",
+      imapUid: 1
+    });
+    expect(needsThreadContentLoad({ ...params, cachedThread: [neverDownloaded] })).toBe(true);
+  });
+
+  it("loads again for a new local message only when threads are shown", () => {
+    const localThread = [open, makeMessage({ id: "new" })];
+    const cachedThread = [loaded];
+    expect(needsThreadContentLoad({ ...params, localThread, cachedThread })).toBe(true);
+    expect(
+      needsThreadContentLoad({ ...params, localThread, cachedThread, supportsThreads: false })
+    ).toBe(false);
+  });
+});
+
+describe("getRenderedThreadMessages without a local thread", () => {
+  it("keeps showing a mail from outside the list when its load failed", () => {
+    const activeMessage = makeMessage({ id: "open", bodyOmitted: true });
+    expect(
+      getRenderedThreadMessages({
+        activeMessage,
+        activeThread: [],
+        supportsThreads: true,
+        threadContentById: {},
+        threadContentLoading: null,
+        showComposeInline: false,
+        composeDraftId: null
+      })
+    ).toEqual([activeMessage]);
   });
 });

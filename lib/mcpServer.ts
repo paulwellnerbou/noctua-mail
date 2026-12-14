@@ -305,6 +305,7 @@ const SEARCH_RESULT_MESSAGE_SCHEMA = {
   dateValue: z.number(),
   body: z.string(),
   htmlBody: z.string().optional(),
+  bodyOmitted: z.boolean().optional(),
   hasSource: z.boolean().optional(),
   hasAttachments: z.boolean().optional(),
   hasInlineAttachments: z.boolean().optional(),
