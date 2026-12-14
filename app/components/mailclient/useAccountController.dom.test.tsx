@@ -178,6 +178,22 @@ describe("switching accounts while a mail is being written", () => {
     expect(releases).toBe(1);
   });
 
+  it("switches once when an account is picked again after going back", async () => {
+    const saved = Promise.withResolvers<() => void>();
+    let releases = 0;
+    const { result, switches, switchesNotMade } = await renderController(() => saved.promise);
+    await act(async () => {
+      void result.current.switchAccount("acc-b");
+      void result.current.switchAccount("acc-a");
+      void result.current.switchAccount("acc-b");
+    });
+    await act(async () => saved.resolve(() => (releases += 1)));
+    expect(switches).toEqual(["acc-b"]);
+    expect(result.current.activeAccountId).toBe("acc-b");
+    expect(releases).toBe(2);
+    expect(switchesNotMade()).toBe(0);
+  });
+
   it("reports a switch the server refused or did not answer", async () => {
     const refused = await renderController(
       async () => ignore,

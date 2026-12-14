@@ -223,8 +223,9 @@ export function useAccountController({
     ]
   );
 
-  // The account of the latest switch that is still under way.
-  const switchingToRef = useRef<string | null>(null);
+  // The latest switch that is still under way. Compared by identity: an account
+  // can be picked again while an earlier switch to it is still being saved for.
+  const latestSwitchRef = useRef<{ accountId: string } | null>(null);
 
   /** Resolves to whether the switch was made. */
   const switchAccount = useCallback(
@@ -232,14 +233,15 @@ export function useAccountController({
       const normalizedAccountId = nextAccountId.trim();
       if (!normalizedAccountId) return false;
       if (normalizedAccountId === activeAccountId) {
-        switchingToRef.current = null;
+        latestSwitchRef.current = null;
         return false;
       }
-      if (switchingToRef.current === normalizedAccountId) return false;
-      switchingToRef.current = normalizedAccountId;
+      if (latestSwitchRef.current?.accountId === normalizedAccountId) return false;
+      const thisSwitch = { accountId: normalizedAccountId };
+      latestSwitchRef.current = thisSwitch;
       let releaseOpenMail: (() => void) | null = null;
       let switchedAccountId: string;
-      const isLatestSwitch = () => switchingToRef.current === normalizedAccountId;
+      const isLatestSwitch = () => latestSwitchRef.current === thisSwitch;
       const stay = () => {
         if (isLatestSwitch()) onSwitchNotMade();
         return false;
@@ -285,7 +287,7 @@ export function useAccountController({
         return stay();
       } finally {
         releaseOpenMail?.();
-        if (isLatestSwitch()) switchingToRef.current = null;
+        if (isLatestSwitch()) latestSwitchRef.current = null;
       }
       await loadInitialData({ skipAuthCheck: true, preferredAccountId: switchedAccountId });
       return true;
