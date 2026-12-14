@@ -57,6 +57,8 @@ export type UseAccountControllerParams = {
    * called. Null when it has to stay open, and the account with it.
    */
   leaveOpenMail: () => Promise<(() => void) | null>;
+  /** The user stays in the account: what waits for the switch is not to ask for it again. */
+  onSwitchNotMade: () => void;
   // State setters owned by MailClient
   setAccounts: React.Dispatch<React.SetStateAction<Account[]>>;
   setActiveAccountId: React.Dispatch<React.SetStateAction<string>>;
@@ -103,6 +105,7 @@ export function useAccountController({
   refreshFolders,
   runSyncJob,
   leaveOpenMail,
+  onSwitchNotMade,
   setAccounts,
   setActiveAccountId,
   setFolders,
@@ -227,16 +230,25 @@ export function useAccountController({
   const switchAccount = useCallback(
     async (nextAccountId: string, options?: { activeAccountDeleted?: boolean }) => {
       const normalizedAccountId = nextAccountId.trim();
-      if (!normalizedAccountId || normalizedAccountId === activeAccountId) return false;
+      if (!normalizedAccountId) return false;
+      if (normalizedAccountId === activeAccountId) {
+        switchingToRef.current = null;
+        return false;
+      }
       if (switchingToRef.current === normalizedAccountId) return false;
       switchingToRef.current = normalizedAccountId;
       let releaseOpenMail: (() => void) | null = null;
       let switchedAccountId: string;
+      const isLatestSwitch = () => switchingToRef.current === normalizedAccountId;
+      const stay = () => {
+        if (isLatestSwitch()) onSwitchNotMade();
+        return false;
+      };
       try {
         // A deleted account has no drafts folder left to save to.
         if (!options?.activeAccountDeleted) {
           releaseOpenMail = await leaveOpenMail();
-          if (!releaseOpenMail || switchingToRef.current !== normalizedAccountId) return false;
+          if (!releaseOpenMail || !isLatestSwitch()) return stay();
         }
         const response = await apiFetch("/api/auth/switch-account", {
           method: "POST",
@@ -245,7 +257,8 @@ export function useAccountController({
         });
         if (!response.ok) {
           reportError(await readErrorMessage(response));
-          return false;
+          // Signing in again resumes what waits for the switch.
+          return response.status === 401 ? false : stay();
         }
         const payload = (await response.json().catch(() => null)) as {
           accountId?: string;
@@ -269,10 +282,10 @@ export function useAccountController({
         setActiveAccountId(switchedAccountId);
       } catch {
         reportError("Failed to switch account.");
-        return false;
+        return stay();
       } finally {
         releaseOpenMail?.();
-        if (switchingToRef.current === normalizedAccountId) switchingToRef.current = null;
+        if (isLatestSwitch()) switchingToRef.current = null;
       }
       await loadInitialData({ skipAuthCheck: true, preferredAccountId: switchedAccountId });
       return true;
@@ -282,6 +295,7 @@ export function useAccountController({
       apiFetch,
       leaveOpenMail,
       loadInitialData,
+      onSwitchNotMade,
       readErrorMessage,
       reportError,
       setActiveAccountId,

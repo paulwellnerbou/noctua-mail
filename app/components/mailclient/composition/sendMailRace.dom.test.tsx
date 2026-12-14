@@ -209,6 +209,13 @@ function renderCompose(options: RenderComposeOptions = {}) {
     </Theme>
   );
 
+  const rerender = (changed: Partial<typeof props>) =>
+    view.rerender(
+      <Theme>
+        <ComposeOrchestrator ref={handleRef} {...props} {...changed} />
+      </Theme>
+    );
+
   const sendButton = () =>
     [...view.baseElement.querySelectorAll("button")].find((button) =>
       /^(Send|Sending\.\.\.)$/.test((button.textContent ?? "").trim())
@@ -220,6 +227,7 @@ function renderCompose(options: RenderComposeOptions = {}) {
   return {
     view,
     props,
+    rerender,
     handleRef,
     calls,
     draftSaveGate,
@@ -1379,6 +1387,58 @@ describe("leaving the open mail for another account", () => {
     });
     expect(subjectField(rendered.view)?.value).toBe("First mail");
     expect(await leave(rendered)).toBeFunction();
+
+    cleanup();
+  }, 20000);
+
+  it("saves the last words typed in the text tab before it was minimized", async () => {
+    const rendered = renderCompose({ holdDraftSaves: false });
+    const root = rendered.view.baseElement;
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("new");
+    });
+    await switchComposeTab(root, "text");
+    // The first change reaches the state at once, the next one after a pause.
+    for (const value of ["First", "First and last words"]) {
+      await act(async () => {
+        fireEvent.change(composeTextBody(root)!, { target: { value } });
+      });
+    }
+    await act(async () => {
+      rendered.handleRef.current?.setComposeView("minimized");
+      rendered.rerender({ showComposeModal: false, showComposeMinimized: true });
+    });
+    expect(composeTextBody(root)).toBeNull();
+
+    expect(await leave(rendered)).toBeFunction();
+    const saves = rendered.calls.filter((call) => call.url.includes("/drafts/save"));
+    expect(saves.map((save) => save.body)).toMatchObject([{ text: "First and last words" }]);
+
+    cleanup();
+  }, 20000);
+
+  it("shows the last words typed in the text tab after it moved to the modal", async () => {
+    const rendered = renderCompose({ holdDraftSaves: false });
+    rendered.view.rerender(<ComposeHost handleRef={rendered.handleRef} composeProps={rendered.props} />);
+    const root = rendered.view.baseElement;
+    await act(async () => {
+      await rendered.handleRef.current?.openCompose("new");
+    });
+    await waitFor(() => expect(root.querySelector("#compose-inline-subject")).not.toBeNull());
+    await switchComposeTab(root, "text");
+    const inlineBody = composeTextBody(root)!;
+    for (const value of ["First", "First and last words"]) {
+      await act(async () => {
+        fireEvent.change(inlineBody, { target: { value } });
+      });
+    }
+    await act(async () => {
+      rendered.handleRef.current?.setComposeView("modal");
+    });
+
+    await waitFor(() => expect(subjectField(rendered.view)).not.toBeNull());
+    expect(inlineBody.isConnected).toBe(false);
+    expect(composeTextBody(root)?.value).toBe("First and last words");
 
     cleanup();
   }, 20000);

@@ -60,10 +60,18 @@ const otherParams = {
   | "apiFetch"
   | "refreshFolders"
   | "leaveOpenMail"
+  | "onSwitchNotMade"
 >;
 
 /** A server with the accounts acc-a, acc-b and acc-c, of which acc-a is active. */
-async function renderController(leaveOpenMail: LeaveOpenMail) {
+async function renderController(
+  leaveOpenMail: LeaveOpenMail,
+  switchResponse?: () => Response | Promise<Response>
+) {
+  let switchesNotMade = 0;
+  const onSwitchNotMade = () => {
+    switchesNotMade += 1;
+  };
   const switches: string[] = [];
   const folderRefreshes: Array<string | undefined> = [];
   let serverAccounts = [account("acc-a"), account("acc-b"), account("acc-c")];
@@ -73,6 +81,7 @@ async function renderController(leaveOpenMail: LeaveOpenMail) {
     const method = init?.method ?? "GET";
     if (url === "/api/auth/me") return jsonResponse({ accountId: sessionAccountId });
     if (url === "/api/auth/switch-account") {
+      if (switchResponse) return switchResponse();
       sessionAccountId = (JSON.parse(String(init?.body)) as { accountId: string }).accountId;
       switches.push(sessionAccountId);
       return jsonResponse({ ok: true, accountId: sessionAccountId });
@@ -102,12 +111,13 @@ async function renderController(leaveOpenMail: LeaveOpenMail) {
       setAccounts,
       apiFetch,
       refreshFolders,
-      leaveOpenMail
+      leaveOpenMail,
+      onSwitchNotMade
     });
     return { activeAccountId, ...controller };
   });
   await act(async () => {});
-  return { result, switches, folderRefreshes };
+  return { result, switches, folderRefreshes, switchesNotMade: () => switchesNotMade };
 }
 
 describe("switching accounts while a mail is being written", () => {
@@ -129,19 +139,20 @@ describe("switching accounts while a mail is being written", () => {
   });
 
   it("stays in the account when the mail has to stay open", async () => {
-    const { result, switches } = await renderController(async () => null);
+    const { result, switches, switchesNotMade } = await renderController(async () => null);
     let switched: boolean | undefined;
     await act(async () => {
       switched = await result.current.switchAccount("acc-b");
     });
     expect(switched).toBe(false);
+    expect(switchesNotMade()).toBe(1);
     expect(switches).toEqual([]);
     expect(result.current.activeAccountId).toBe("acc-a");
   });
 
   it("switches once, to the account asked for last", async () => {
     const saved = Promise.withResolvers<() => void>();
-    const { result, switches } = await renderController(() => saved.promise);
+    const { result, switches, switchesNotMade } = await renderController(() => saved.promise);
     await act(async () => {
       void result.current.switchAccount("acc-b");
       void result.current.switchAccount("acc-c");
@@ -150,6 +161,46 @@ describe("switching accounts while a mail is being written", () => {
     await act(async () => saved.resolve(ignore));
     expect(switches).toEqual(["acc-c"]);
     expect(result.current.activeAccountId).toBe("acc-c");
+    expect(switchesNotMade()).toBe(0);
+  });
+
+  it("stays when the current account is picked again while the mail is saved", async () => {
+    const saved = Promise.withResolvers<() => void>();
+    let releases = 0;
+    const { result, switches } = await renderController(() => saved.promise);
+    await act(async () => {
+      void result.current.switchAccount("acc-b");
+      void result.current.switchAccount("acc-a");
+    });
+    await act(async () => saved.resolve(() => (releases += 1)));
+    expect(switches).toEqual([]);
+    expect(result.current.activeAccountId).toBe("acc-a");
+    expect(releases).toBe(1);
+  });
+
+  it("reports a switch the server refused or did not answer", async () => {
+    const refused = await renderController(
+      async () => ignore,
+      () => new Response("{}", { status: 503 })
+    );
+    await act(async () => void (await refused.result.current.switchAccount("acc-b")));
+    expect(refused.switchesNotMade()).toBe(1);
+
+    const unanswered = await renderController(
+      async () => ignore,
+      () => Promise.reject(new TypeError("Failed to fetch"))
+    );
+    await act(async () => void (await unanswered.result.current.switchAccount("acc-b")));
+    expect(unanswered.switchesNotMade()).toBe(1);
+  });
+
+  it("does not give up a switch that only waits for the user to sign in again", async () => {
+    const { result, switchesNotMade } = await renderController(
+      async () => ignore,
+      () => new Response("{}", { status: 401 })
+    );
+    await act(async () => void (await result.current.switchAccount("acc-b")));
+    expect(switchesNotMade()).toBe(0);
   });
 
   it("leaves a deleted account without saving to it", async () => {

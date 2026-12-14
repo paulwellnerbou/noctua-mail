@@ -1639,15 +1639,10 @@ export default function MailClient({
     pendingJumpRefreshKeyRef.current = "";
   }, []);
 
-  const leaveOpenMail = useCallback(async () => {
-    const composer = composeHandleRef.current;
-    if (!composer) return () => {};
-    const release = await composer.leaveOpenMail();
-    // A jump to a mail of the other account would ask for the switch again
-    // each time the message list changes.
-    if (!release) dropPendingJump();
-    return release;
-  }, [dropPendingJump]);
+  const leaveOpenMail = useCallback(
+    async () => (composeHandleRef.current ? composeHandleRef.current.leaveOpenMail() : () => {}),
+    []
+  );
 
   // useAccountController: manages account/folder CRUD and initial data load
   const {
@@ -1672,6 +1667,7 @@ export default function MailClient({
     refreshFolders,
     runSyncJob,
     leaveOpenMail,
+    onSwitchNotMade: dropPendingJump,
     setAccounts,
     setActiveAccountId,
     setFolders,
