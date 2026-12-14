@@ -66,13 +66,16 @@ const otherParams = {
 /** A server with the accounts acc-a, acc-b and acc-c, of which acc-a is active. */
 async function renderController(
   leaveOpenMail: LeaveOpenMail,
-  switchResponse?: () => Response | Promise<Response>
+  /** Answers a switch in place of the server, which answers itself on undefined. */
+  switchResponse?: (accountId: string) => Response | undefined | Promise<Response | undefined>
 ) {
   let switchesNotMade = 0;
   const onSwitchNotMade = () => {
     switchesNotMade += 1;
   };
   const switches: string[] = [];
+  /** Requests for an account the session is not in, which the server refuses. */
+  const foreignRequests: string[] = [];
   const folderRefreshes: Array<string | undefined> = [];
   let serverAccounts = [account("acc-a"), account("acc-b"), account("acc-c")];
   let sessionAccountId = "acc-a";
@@ -81,8 +84,10 @@ async function renderController(
     const method = init?.method ?? "GET";
     if (url === "/api/auth/me") return jsonResponse({ accountId: sessionAccountId });
     if (url === "/api/auth/switch-account") {
-      if (switchResponse) return switchResponse();
-      sessionAccountId = (JSON.parse(String(init?.body)) as { accountId: string }).accountId;
+      const { accountId } = JSON.parse(String(init?.body)) as { accountId: string };
+      const response = await switchResponse?.(accountId);
+      if (response) return response;
+      sessionAccountId = accountId;
       switches.push(sessionAccountId);
       return jsonResponse({ ok: true, accountId: sessionAccountId });
     }
@@ -94,7 +99,9 @@ async function renderController(
       serverAccounts = [...serverAccounts, account("acc-new")];
       return jsonResponse({ id: "acc-new" });
     }
-    return jsonResponse(url === "/api/accounts" ? serverAccounts : []);
+    if (url === "/api/accounts") return jsonResponse(serverAccounts);
+    if (!url.includes(sessionAccountId)) foreignRequests.push(url);
+    return jsonResponse([]);
   };
   const refreshFolders: UseAccountControllerParams["refreshFolders"] = async (accountId) => {
     folderRefreshes.push(accountId);
@@ -117,7 +124,14 @@ async function renderController(
     return { activeAccountId, ...controller };
   });
   await act(async () => {});
-  return { result, switches, folderRefreshes, switchesNotMade: () => switchesNotMade };
+  return {
+    result,
+    switches,
+    foreignRequests,
+    folderRefreshes,
+    sessionAccountId: () => sessionAccountId,
+    switchesNotMade: () => switchesNotMade
+  };
 }
 
 describe("switching accounts while a mail is being written", () => {
@@ -192,6 +206,58 @@ describe("switching accounts while a mail is being written", () => {
     expect(result.current.activeAccountId).toBe("acc-b");
     expect(releases).toBe(2);
     expect(switchesNotMade()).toBe(0);
+  });
+
+  it.each(["acc-c", "acc-a"])(
+    "ends up in %s when it is picked while the server is asked for another account",
+    async (pickedLast) => {
+      const answered = Promise.withResolvers<undefined>();
+      const controller = await renderController(
+        async () => ignore,
+        (accountId) => (accountId === "acc-b" ? answered.promise : undefined)
+      );
+      const { result, switches, foreignRequests } = controller;
+      await act(async () => void result.current.switchAccount("acc-b"));
+      await act(async () => void result.current.switchAccount(pickedLast));
+      expect(switches).toEqual([]);
+
+      await act(async () => answered.resolve(undefined));
+      expect(switches).toEqual(["acc-b", pickedLast]);
+      expect(result.current.activeAccountId).toBe(pickedLast);
+      expect(controller.sessionAccountId()).toBe(pickedLast);
+      expect(foreignRequests).toEqual([]);
+    }
+  );
+
+  it("stays without another request when the server refuses a switch the user went back from", async () => {
+    const answered = Promise.withResolvers<Response>();
+    const asked: string[] = [];
+    const { result } = await renderController(
+      async () => ignore,
+      (accountId) => {
+        asked.push(accountId);
+        return answered.promise;
+      }
+    );
+    await act(async () => void result.current.switchAccount("acc-b"));
+    await act(async () => void result.current.switchAccount("acc-a"));
+    await act(async () => answered.resolve(new Response("{}", { status: 503 })));
+    expect(asked).toEqual(["acc-b"]);
+    expect(result.current.activeAccountId).toBe("acc-a");
+  });
+
+  it("makes the requested switch when its account is picked once more", async () => {
+    const answered = Promise.withResolvers<undefined>();
+    const { result, switches } = await renderController(
+      async () => ignore,
+      () => answered.promise
+    );
+    await act(async () => void result.current.switchAccount("acc-b"));
+    await act(async () => void result.current.switchAccount("acc-c"));
+    await act(async () => void result.current.switchAccount("acc-b"));
+    await act(async () => answered.resolve(undefined));
+    expect(switches).toEqual(["acc-b"]);
+    expect(result.current.activeAccountId).toBe("acc-b");
   });
 
   it("reports a switch the server refused or did not answer", async () => {
