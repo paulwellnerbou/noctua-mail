@@ -11,6 +11,7 @@ import type { DeleteConfirmAction, DeleteConfirmState } from "./types";
 import type { LinkedCalendarEventDetail } from "./utils/deleteConfirm";
 import type { SelectionStore } from "./messagelist/selectionStore";
 import { resolveCollapsedThreadSelectionTarget } from "./messagelist/listSelection";
+import { getThreadKey } from "./message/threadViewState";
 import type { MoveMessagesToFolder, UndoMoveTarget } from "./useMessageMoveActions";
 import {
   collectDeleteConfirmEventUids,
@@ -26,8 +27,6 @@ import {
   findTrashFolderIdForAccount,
   isPermanentDeleteTarget as isPermanentDeleteTargetPure
 } from "./utils/trashFolder";
-
-const getThreadKey = (item: Message) => item.threadId ?? item.messageId ?? item.id;
 
 export function resolveDeleteTargets(params: {
   message: Message;
