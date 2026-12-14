@@ -85,6 +85,30 @@ describe("updateThreadCacheWithMessageMap", () => {
     expect(result.t1).toHaveLength(2);
     expect(result.t1[1].id).toBe("m2");
   });
+
+  it("updates a message cached under the thread that shows it, not its own", () => {
+    const prev = { t1: [makeMessage({ id: "m1" }), makeMessage({ id: "m2", threadId: "t2" })] };
+    const result = updateThreadCacheWithMessageMap(
+      prev,
+      makeMessage({ id: "m2", threadId: "t2", body: "Hello" })
+    );
+    expect(result.t1.map((item) => item.body)).toEqual([prev.t1[0].body, "Hello"]);
+    expect(Object.keys(result)).toEqual(["t1"]);
+  });
+
+  it("keeps the loaded content when a list row without it is merged", () => {
+    const prev = { t1: [makeMessage({ id: "m1", body: "Hello", htmlBody: "<p>Hello</p>" })] };
+    const row = makeMessage({ id: "m1", body: "", bodyOmitted: true, subject: "new" });
+    const [item] = updateThreadCacheWithMessageMap(prev, row).t1;
+    expect(item).toMatchObject({ subject: "new", body: "Hello", htmlBody: "<p>Hello</p>" });
+    expect(item.bodyOmitted).toBeUndefined();
+  });
+
+  it("marks an entry as loaded once its content turns out to be empty", () => {
+    const prev = { t1: [makeMessage({ id: "m1", body: "", bodyOmitted: true })] };
+    const result = updateThreadCacheWithMessageMap(prev, makeMessage({ id: "m1", body: "" }));
+    expect(result.t1[0].bodyOmitted).toBeUndefined();
+  });
 });
 
 describe("evictMessagesFromThreadCacheMap", () => {

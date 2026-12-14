@@ -172,7 +172,11 @@ export function useComposeHandlers({
 }: UseComposeHandlersProps) {
   const hydrateComposeAttachments = useCallback(async (
     message: Message,
-    options?: { filter?: (attachment: Attachment) => boolean }
+    options?: {
+      filter?: (attachment: Attachment) => boolean;
+      /** Fail instead of leaving out an attachment that cannot be loaded. */
+      requireAll?: boolean;
+    }
   ) => {
     const toFetch = (message.attachments ?? []).filter(
       options?.filter ?? (() => true)
@@ -194,6 +198,9 @@ export function useComposeHandlers({
       })
     );
 
+    if (options?.requireAll && results.includes(null)) {
+      throw new Error("An image of this mail could not be loaded.");
+    }
     return results.filter((attachment): attachment is NonNullable<typeof attachment> => attachment !== null);
   }, [apiFetch]);
 
@@ -328,10 +335,14 @@ export function useComposeHandlers({
     event.target.value = "";
   };
 
-  const loadComposeSourceAttachments = async (message: Message) => {
+  const loadComposeSourceAttachments = async (
+    message: Message,
+    options?: { requireAll?: boolean }
+  ) => {
     const html = message.htmlBody ?? "";
     const hydratedInline = await hydrateComposeAttachments(message, {
-      filter: (attachment) => attachment.inline && isInlineImageReferenced(html, attachment)
+      filter: (attachment) => attachment.inline && isInlineImageReferenced(html, attachment),
+      requireAll: options?.requireAll
     });
     const { attachments, deferred } = planComposeSourceAttachments(
       message.attachments ?? [],

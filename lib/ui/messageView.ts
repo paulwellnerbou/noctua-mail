@@ -9,7 +9,10 @@ import { extractVisibleHtmlText, selectPreferredHtmlDocument } from "@/lib/html"
 
 export type ImapFlagBadge = { label: string; kind: string };
 
-type MessageContentState = Pick<Message, "body" | "htmlBody" | "hasSource" | "mailboxPath" | "imapUid">;
+type MessageContentState = Pick<
+  Message,
+  "body" | "htmlBody" | "bodyOmitted" | "hasSource" | "mailboxPath" | "imapUid"
+>;
 
 export function hasTextContent(body?: string | null) {
   return typeof body === "string" && body.length > 0;
@@ -24,6 +27,7 @@ export function hasHtmlContent(html?: string) {
   return textOnly.length > 0;
 }
 
+/** The database has no content either: it has to come from the mail server. */
 export function needsMessageContentHydration(message?: MessageContentState | null) {
   if (!message) return false;
   if (hasTextContent(message.body) || hasHtmlContent(message.htmlBody)) return false;
@@ -35,6 +39,12 @@ export function needsMessageContentHydration(message?: MessageContentState | nul
     !Number.isNaN(message.imapUid);
 
   return canResync && !Boolean(message.hasSource);
+}
+
+/** There is nothing to show yet, as opposed to a mail that is really empty. */
+export function isMessageContentMissing(message?: MessageContentState | null) {
+  if (!message?.bodyOmitted) return needsMessageContentHydration(message);
+  return !hasTextContent(message.body) && !hasHtmlContent(message.htmlBody);
 }
 
 export function hasMeaningfulHtmlText(html?: string) {

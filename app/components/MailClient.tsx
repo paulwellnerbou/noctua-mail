@@ -180,7 +180,7 @@ import { useRecipientAliases } from "./mailclient/useRecipientAliases";
 import { useAccountController } from "./mailclient/useAccountController";
 import ThreadJsonModal from "./mailclient/message/ThreadJsonModal";
 import {
-  doesCachedThreadCoverMessages,
+  needsThreadContentLoad,
   getComposeThreadFocusMessageId,
   getInlineComposePlacement,
   getRenderedThreadMessages
@@ -1434,17 +1434,14 @@ export default function MailClient({
     threadContentById,
     threadEvictVersion,
     threadContentLoading,
-    setThreadContentLoading,
     threadContentErrorById,
     setLoadingSource,
-    messageContentLoading,
-    setMessageContentLoading,
+    messageContentStatus,
     threadContentByIdRef,
     sourceFetchRef,
     autoHydrationAttemptAtRef,
     upsertThreadCache,
-    clearThreadContentError,
-    setThreadContentError,
+    loadThreadContent,
     updateThreadCacheWithMessage,
     evictMessagesFromThreadCache,
     evictThreadCache,
@@ -1453,7 +1450,6 @@ export default function MailClient({
     updateThreadCacheWithCategory,
     hydrateMessageFromServer,
     fetchSource,
-    hydrateMessageOnOpenIfNeeded,
     ensureMessageContent
   } = useThreadContent({
     activeAccountId,
@@ -2392,17 +2388,6 @@ export default function MailClient({
         return prev.filter((item) => !idSet.has(item.id));
       });
       setLoadingSource((prev) => {
-        let changed = false;
-        const next = { ...prev };
-        unique.forEach((id) => {
-          if (id in next) {
-            delete next[id];
-            changed = true;
-          }
-        });
-        return changed ? next : prev;
-      });
-      setMessageContentLoading((prev) => {
         let changed = false;
         const next = { ...prev };
         unique.forEach((id) => {
@@ -4468,167 +4453,85 @@ export default function MailClient({
   ]);
 
   useEffect(() => {
-    const loadThreadContent = async () => {
-      const debugBase = {
-        activeAccountId,
-        activeFolderId,
-        activeMessageThreadKey,
-        supportsThreads,
-        groupBy,
-        threadDateSource
-      };
-      logListDebug("info", "thread-related:content-effect:start", debugBase);
-      if (!activeMessageThreadKey) {
-        logListDebug("info", "thread-related:content-effect:skip", {
-          ...debugBase,
-          reason: "missing-active-message-thread-key"
-        });
-        return;
-      }
-      const active = activeMessageRef.current;
-      if (!active) {
-        logListDebug("info", "thread-related:content-effect:skip", {
-          ...debugBase,
-          reason: "missing-active-message"
-        });
-        return;
-      }
-      const threadId =
-        active.threadId ?? active.messageId ?? active.id;
-      if (!threadId) {
-        logListDebug("info", "thread-related:content-effect:skip", {
-          ...debugBase,
-          reason: "missing-thread-id",
-          activeMessageId: active.id
-        });
-        return;
-      }
-      const loadFailureMessage = "Failed to load message content.";
-
-      const cachedThread = threadContentByIdRef.current[threadId];
-      const hasContent = (message?: Message | null) => {
-        if (!message) return false;
-        const hasText = (message.body ?? "").trim().length > 0;
-        const hasHtml = hasHtmlContent(message.htmlBody);
-        return hasText || hasHtml;
-      };
-      const cachedActive = cachedThread?.find((item) => item.id === active.id) ?? null;
-      const activeHasContent = hasContent(cachedActive ?? active);
-      let hydrationResult: boolean | null = null;
-      if (!activeHasContent) {
-        clearThreadContentError(threadId);
-        setThreadContentLoading(threadId);
-        const hydrationPromise = hydrateMessageOnOpenIfNeeded(active);
-        if (hydrationPromise) {
-          const hydrated = await hydrationPromise;
-          hydrationResult = Boolean(hydrated);
-        }
-      } else {
-        clearThreadContentError(threadId);
-      }
-      const localFlat = activeLocalThread.length > 0 ? activeLocalThread : [active];
-      const cachedThreadCoversLocalThread = doesCachedThreadCoverMessages({
-        activeThread: localFlat,
-        cachedThread
-      });
-      if (
-        supportsThreads &&
-        cachedThread &&
-        cachedThread.length > 0 &&
-        activeHasContent &&
-        cachedThreadCoversLocalThread
-      ) {
-        logListDebug("info", "thread-related:content-effect:skip", {
-          ...debugBase,
-          reason: "cached-thread-with-content-supports-threads",
-          threadId,
-          cachedCount: cachedThread.length,
-          localCount: localFlat.length,
-          activeMessageId: active.id
-        });
-        return;
-      }
-      if (!supportsThreads && activeHasContent && cachedThread && cachedThread.length > 0) {
-        logListDebug("info", "thread-related:content-effect:skip", {
-          ...debugBase,
-          reason: "cached-thread-with-content-no-thread-support",
-          threadId,
-          cachedCount: cachedThread.length,
-          activeMessageId: active.id
-        });
-        return;
-      }
-
-      const messageIds = Array.from(new Set(localFlat.map((item) => item.id)));
-      const threadIds = supportsThreads
-        ? Array.from(new Set(localFlat.map((item) => item.threadId).filter(Boolean)))
-        : [];
-
-      setThreadContentLoading(threadId);
-      clearThreadContentError(threadId);
-      try {
-        logListDebug("info", "thread-related:content-effect:request", {
-          ...debugBase,
-          threadId,
-          activeMessageId: active.id,
-          cachedCount: cachedThread?.length ?? 0,
-          activeHasContent,
-          hydrationResult,
-          messageCount: messageIds.length,
-          threadCount: threadIds.length,
-          messageSample: messageIds.slice(0, 8),
-          threadSample: threadIds.slice(0, 8)
-        });
-        const res = await apiFetch(buildAccountApiPath(activeAccountId, "/thread/related"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            threadIds,
-            messageIds,
-            groupBy,
-            threadDateSource
-          })
-        });
-        if (!res.ok) {
-          logListDebug("warn", "thread-related:content-effect:error-response", {
-            ...debugBase,
-            threadId,
-            status: res.status
-          });
-          setThreadContentError(threadId, loadFailureMessage);
-          setThreadContentLoading(null);
-          return;
-        }
-        const data = (await res.json()) as { items?: Message[] };
-        const items = Array.isArray(data?.items) ? data.items : [];
-        const filtered = items.filter(
-          (item) => item.folderId === activeFolderId || !checkIsThreadExcludedFolder(item.folderId)
-        );
-        const loadedActive = filtered.find((item) => item.id === active.id) ?? null;
-        const loadedHasContent = hasContent(loadedActive ?? active);
-        logListDebug("info", "thread-related:content-effect:response", {
-          ...debugBase,
-          threadId,
-          returnedCount: items.length,
-          filteredCount: filtered.length,
-          loadedHasContent
-        });
-        if (hydrationResult === false && !loadedHasContent) {
-          setThreadContentError(threadId, loadFailureMessage);
-        }
-        upsertThreadCache(threadId, filtered);
-      } catch (error) {
-        logListDebug("warn", "thread-related:content-effect:exception", {
-          ...debugBase,
-          threadId,
-          error: error instanceof Error ? error.message : String(error)
-        });
-        setThreadContentError(threadId, loadFailureMessage);
-      } finally {
-        setThreadContentLoading(null);
-      }
+    const debugBase = {
+      activeAccountId,
+      activeFolderId,
+      activeMessageThreadKey,
+      supportsThreads,
+      groupBy,
+      threadDateSource
     };
-    loadThreadContent();
+    logListDebug("info", "thread-related:content-effect:start", debugBase);
+    if (!activeMessageThreadKey) {
+      logListDebug("info", "thread-related:content-effect:skip", {
+        ...debugBase,
+        reason: "missing-active-message-thread-key"
+      });
+      return;
+    }
+    const active = activeMessageRef.current;
+    if (!active) {
+      logListDebug("info", "thread-related:content-effect:skip", {
+        ...debugBase,
+        reason: "missing-active-message"
+      });
+      return;
+    }
+    const threadId = active.threadId ?? active.messageId ?? active.id;
+    if (!threadId) {
+      logListDebug("info", "thread-related:content-effect:skip", {
+        ...debugBase,
+        reason: "missing-thread-id",
+        activeMessageId: active.id
+      });
+      return;
+    }
+
+    const cachedThread = threadContentByIdRef.current[threadId];
+    const localFlat = activeLocalThread.length > 0 ? activeLocalThread : [active];
+    if (
+      !needsThreadContentLoad({
+        activeMessage: active,
+        localThread: localFlat,
+        supportsThreads,
+        cachedThread
+      })
+    ) {
+      logListDebug("info", "thread-related:content-effect:skip", {
+        ...debugBase,
+        reason: "cached-thread",
+        threadId,
+        cachedCount: cachedThread?.length ?? 0,
+        localCount: localFlat.length,
+        activeMessageId: active.id
+      });
+      return;
+    }
+
+    const messageIds = Array.from(new Set(localFlat.map((item) => item.id)));
+    const threadIds = supportsThreads
+      ? Array.from(new Set(localFlat.map((item) => item.threadId).filter(Boolean)))
+      : [];
+    logListDebug("info", "thread-related:content-effect:request", {
+      ...debugBase,
+      threadId,
+      activeMessageId: active.id,
+      cachedCount: cachedThread?.length ?? 0,
+      messageCount: messageIds.length,
+      threadCount: threadIds.length,
+      messageSample: messageIds.slice(0, 8),
+      threadSample: threadIds.slice(0, 8)
+    });
+    void loadThreadContent({
+      accountId: activeAccountId,
+      threadId,
+      activeMessageId: active.id,
+      payload: { threadIds, messageIds, groupBy, threadDateSource },
+      keepItem: (item) =>
+        item.id === active.id ||
+        item.folderId === activeFolderId ||
+        !checkIsThreadExcludedFolder(item.folderId)
+    });
   }, [
     activeAccountId,
     activeFolderId,
@@ -4638,10 +4541,9 @@ export default function MailClient({
     supportsThreads,
     threadEvictVersion,
     activeLocalThread,
-    clearThreadContentError,
-    hydrateMessageOnOpenIfNeeded,
-    setThreadContentError,
-    upsertThreadCache
+    checkIsThreadExcludedFolder,
+    loadThreadContent,
+    threadContentByIdRef
   ]);
 
   useEffect(() => {
@@ -4889,7 +4791,6 @@ export default function MailClient({
     setThreadRelatedMessages([]);
     resetThreadCache();
     setLoadingSource({});
-    setMessageContentLoading({});
     sourceFetchRef.current = new Map();
     autoHydrationAttemptAtRef.current = {};
   }, [
@@ -4900,7 +4801,6 @@ export default function MailClient({
     clearSelection,
     resetThreadCache,
     setLoadingSource,
-    setMessageContentLoading,
     setThreadRelatedMessages,
     sourceFetchRef
   ]);
@@ -5113,6 +5013,17 @@ export default function MailClient({
     } catch {
       reportError("Re-sync failed due to a network error.");
     }
+  };
+
+  const handleReloadMessageContent = (message: Message) => {
+    const active = activeMessageRef.current;
+    const threadId = active ? active.threadId ?? active.messageId ?? active.id : null;
+    if (message.bodyOmitted && threadId && !threadContentByIdRef.current[threadId]) {
+      // The body comes with the thread, and evicting the thread starts its load again.
+      evictThreadCache(threadId);
+      return;
+    }
+    void ensureMessageContent(message, { manual: true });
   };
 
   const handleDownloadEml = async (message: Message) => {
@@ -5730,7 +5641,8 @@ export default function MailClient({
               handleUnsubscribe,
               fetchSource,
               ensureMessageContent,
-              messageContentLoading,
+              onReloadMessageContent: handleReloadMessageContent,
+              messageContentStatus,
               darkMode,
               hasHtmlContent,
               renderSourcePanel,
@@ -5863,6 +5775,7 @@ export default function MailClient({
         refreshFolders={refreshFolders}
         refreshMailboxData={refreshMailboxData}
         pushNotice={pushNotice}
+        dismissNotice={dismissNotice}
         evictThreadCache={evictThreadCache}
         updateFlagState={updateFlagState}
         updateKeywordFlag={updateKeywordFlag}

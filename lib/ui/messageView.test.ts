@@ -3,6 +3,7 @@ import {
   hasHtmlContent,
   hasMeaningfulHtmlText,
   hasTextContent,
+  isMessageContentMissing,
   needsMessageContentHydration
 } from "./messageView";
 
@@ -71,5 +72,35 @@ describe("message content hydration state", () => {
   it("detects non-empty text bodies", () => {
     expect(hasTextContent("Hello")).toBe(true);
     expect(hasTextContent("")).toBe(false);
+  });
+});
+
+describe("isMessageContentMissing", () => {
+  const listRow = {
+    body: "",
+    htmlBody: undefined,
+    bodyOmitted: true,
+    hasSource: true,
+    mailboxPath: "INBOX",
+    imapUid: 42
+  };
+
+  it("treats a list row of a synced mail as not loaded", () => {
+    expect(isMessageContentMissing(listRow)).toBe(true);
+  });
+
+  it("treats a synced mail that is really empty as loaded", () => {
+    expect(isMessageContentMissing({ ...listRow, bodyOmitted: undefined })).toBe(false);
+  });
+
+  it("treats a mail whose source was never downloaded as not loaded", () => {
+    expect(
+      isMessageContentMissing({ ...listRow, bodyOmitted: undefined, hasSource: false })
+    ).toBe(true);
+  });
+
+  it("treats a list row that got its content as loaded", () => {
+    expect(isMessageContentMissing({ ...listRow, body: "Hello" })).toBe(false);
+    expect(isMessageContentMissing({ ...listRow, htmlBody: "<p>Hello</p>" })).toBe(false);
   });
 });

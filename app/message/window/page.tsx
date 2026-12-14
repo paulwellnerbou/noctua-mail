@@ -22,6 +22,7 @@ import { saveFile } from "@/lib/ui/saveFile";
 import InAppNoticeStack from "@/app/components/mailclient/InAppNoticeStack";
 import { useDesktopDownloadNotices } from "@/app/components/mailclient/useDesktopDownloadNotices";
 import { useInAppNotices } from "@/app/components/mailclient/useInAppNotices";
+import { useThreadContent } from "@/app/components/mailclient/useThreadContent";
 import MessageMenu from "@/app/components/mailclient/message/MessageMenu";
 import MessageQuickActions from "@/app/components/mailclient/message/MessageQuickActions";
 import MessageSourcePanel from "@/app/components/mailclient/message/MessageSourcePanel";
@@ -321,6 +322,28 @@ export default function MessageWindowPage() {
     });
   };
 
+  const apiFetch = useCallback(
+    (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, credentials: "include" }),
+    []
+  );
+  const updateMessage = useCallback((updater: (current: Message) => Message | null) => {
+    setMessage((prev) => (prev ? updater(prev) ?? prev : prev));
+  }, []);
+  const messageById = useMemo(
+    () => new Map(message ? [[message.id, message]] : []),
+    [message]
+  );
+  const threadMessagesRef = useRef<Message[]>([]);
+  const { ensureMessageContent, messageContentStatus } = useThreadContent({
+    activeAccountId: accountId,
+    apiFetch,
+    readErrorMessage,
+    reportError,
+    updateMessagesWithCurrentResultPrune: updateMessage,
+    messageById,
+    threadMessagesRef
+  });
+
   const safeMessage = message;
   const noop = () => {};
   const renderState = (message: string, color: "gray" | "red" = "gray") => (
@@ -359,8 +382,12 @@ export default function MessageWindowPage() {
               messageCardProps={{
                 messageRefs,
                 pendingMessageActions,
-                ensureMessageContent: async () => null,
-                messageContentLoading: {},
+                ensureMessageContent,
+                onReloadMessageContent: (target) => {
+                  setActionError("");
+                  void ensureMessageContent(target, { manual: true });
+                },
+                messageContentStatus,
                 includeThreadAcrossFolders: false,
                 activeFolderId: safeMessage.folderId,
                 threadPathById: (folderId: string) =>

@@ -354,70 +354,6 @@
   min-width: 0;
 }
 
-.bodyLoading {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-2);
-  background: var(--mail-view-bg);
-  color: var(--gray-11);
-  padding: var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.bodyLoadingLabel {
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.bodyLoadingSkeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.bodyLoadingLine {
-  display: block;
-  height: 10px;
-  border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--gray-5) 70%, transparent) 0%,
-    color-mix(in srgb, var(--gray-7) 65%, transparent) 50%,
-    color-mix(in srgb, var(--gray-5) 70%, transparent) 100%
-  );
-  background-size: 200% 100%;
-  animation: bodyLoadingPulse 1.2s ease-in-out infinite;
-}
-
-.bodyLoadingLineShort {
-  width: 70%;
-}
-
-.bodyLoadError {
-  border: 1px solid var(--red-7);
-  border-radius: var(--radius-2);
-  background: color-mix(in srgb, var(--red-3) 55%, transparent);
-  color: var(--red-11);
-  padding: var(--space-3);
-}
-
-.bodyLoadErrorLabel {
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.bodyEmpty {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-2);
-  background: var(--mail-view-bg);
-  color: var(--gray-10);
-  min-height: 140px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .textView {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
     monospace;
@@ -450,15 +386,6 @@
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-@keyframes bodyLoadingPulse {
-  0% {
-    background-position: 100% 0;
-  }
-  100% {
-    background-position: -100% 0;
   }
 }
 
@@ -599,10 +526,5 @@
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
     transition-duration: 0.01ms;
-  }
-
-  .bodyLoadingLine {
-    animation-duration: 0.01ms;
-    animation-iteration-count: 1;
   }
 }

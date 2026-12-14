@@ -31,7 +31,7 @@ export function useInAppNotices() {
     const timeoutMs = resolveInAppNoticeTimeoutMs(input);
     const nextNotice: InAppNotice = {
       ...notice,
-      id: makeClientId(),
+      id: input.id ?? makeClientId(),
       expiresAt: timeoutMs == null ? null : Date.now() + timeoutMs
     };
     setInAppNotices((prev) => [...prev, nextNotice].slice(-3));
