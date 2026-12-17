@@ -986,9 +986,17 @@ fn new_private_folder(parent: &Path) -> Result<PathBuf, Box<dyn std::error::Erro
 }
 
 /// `name` without the characters that would lead out of the folder it is
-/// saved in or that Windows does not allow.
+/// saved in or that Windows does not allow, and not named like a Windows
+/// device, which Windows opens in place of a file of that name.
 fn plain_file_name(name: &str) -> String {
-    name.replace(|character: char| character.is_control() || "/\\:*?\"<>|".contains(character), "_")
+    let name = name.replace(|character: char| character.is_control() || "/\\:*?\"<>|".contains(character), "_");
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let is_device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix)
+                .is_some_and(|number| matches!(number, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
+        });
+    if is_device { format!("_{name}") } else { name }
 }
 
 #[tauri::command]
@@ -1598,6 +1606,12 @@ mod tests {
     fn a_file_to_open_stays_in_its_folder() {
         assert_eq!(plain_file_name("Bericht März.pdf"), "Bericht März.pdf");
         assert_eq!(plain_file_name("../../x\\y:z\n.pdf"), ".._.._x_y_z_.pdf");
+        for (name, plain) in [("CON.pdf", "_CON.pdf"), ("aux.txt", "_aux.txt"), ("Com1.jpg", "_Com1.jpg"), ("LPT9 .tar.pdf", "_LPT9 .tar.pdf"), ("com².png", "_com².png"), ("COM0.pdf", "_COM0.pdf")] {
+            assert_eq!(plain_file_name(name), plain);
+        }
+        for name in ["CONTRACT.pdf", "COM10.pdf", "nul-results.csv", "x.con.pdf"] {
+            assert_eq!(plain_file_name(name), name);
+        }
     }
 
     #[test]
