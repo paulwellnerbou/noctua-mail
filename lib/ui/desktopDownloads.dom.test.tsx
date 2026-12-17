@@ -1,12 +1,20 @@
 // Runs only under `bun run test:dom`, which preloads happy-dom.
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createFetchStub } from "@/lib/testFetchStub";
-import { type DesktopDownload, fetchDownloadsForDesktopShell, onDesktopDownloadFinished } from "./desktopDownloads";
+import {
+  canOpenInDefaultApp,
+  type DesktopDownload,
+  fetchDownloadsForDesktopShell,
+  onDesktopDownloadFinished,
+  openInDefaultApp
+} from "./desktopDownloads";
+import type { ShellInvoke } from "./testDesktopShellPage";
 
 const page = window as unknown as Record<string, unknown> & { happyDOM: { setURL(url: string): void } };
 const originalFetch = globalThis.fetch;
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
+let revoked: string[] = [];
 const originalClick = HTMLAnchorElement.prototype.click;
 
 const ATTACHMENT = "https://mail.example.com/api/attachments/att-1?download=1";
@@ -17,9 +25,9 @@ let saved: Array<{ name: string; text: string }> = [];
 let ended: DesktopDownload[] = [];
 
 /** Makes the page one of the mail server, and inside the desktop shell if asked to. */
-function openPage(inShell: boolean) {
+function openPage(inShell: boolean, invoke: ShellInvoke = async () => null) {
   page.happyDOM.setURL("https://mail.example.com/");
-  if (inShell) page.__TAURI_INTERNALS__ = { invoke: async () => null };
+  if (inShell) page.__TAURI_INTERNALS__ = { invoke };
   const stopFetching = fetchDownloadsForDesktopShell();
   const stopListening = onDesktopDownloadFinished((download) => ended.push(download));
   stop = () => {
@@ -69,7 +77,8 @@ beforeEach(() => {
     files.set(url, file);
     return url;
   };
-  URL.revokeObjectURL = () => {};
+  revoked = [];
+  URL.revokeObjectURL = (url: string) => void revoked.push(url);
   // What the webview does with a clicked link to a file of the page: save it.
   HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
     const { download: name } = this;
@@ -195,5 +204,51 @@ describe("download links in the desktop shell", () => {
 
     expect(taken).toBe(false);
     expect(fetched).toEqual([]);
+  });
+});
+
+describe("opening a file in its default app", () => {
+  const FILE = "https://mail.example.com/api/attachments/att-1";
+
+  it("announces the file to the shell before the webview saves it", async () => {
+    const steps: unknown[] = [];
+    openPage(true, async (command, args) => {
+      steps.push([command, args, saved.length]);
+      return null;
+    });
+    serve(() => new Response("the report"));
+
+    await openInDefaultApp(FILE, "report.pdf");
+    await settle();
+
+    expect(steps).toEqual([
+      ["open_after_download", { url: "blob:https://mail.example.com/1", fileName: "report.pdf" }, 0]
+    ]);
+    expect(saved).toEqual([{ name: "report.pdf", text: "the report" }]);
+    expect(ended).toEqual([]);
+  });
+
+  it("saves nothing when the server or the shell refuses", async () => {
+    openPage(true, () => Promise.reject("Files of this kind are not opened from a mail."));
+    serve(() => new Response("the report"));
+    await openInDefaultApp(FILE, "report.pdf");
+
+    serve(() => new Response("gone", { status: 404 }));
+    await openInDefaultApp(FILE, "report.pdf");
+    await settle();
+
+    const failed = { success: false, fileName: "report.pdf", toOpen: true } as const;
+    expect(ended).toEqual([failed, failed]);
+    expect(saved).toEqual([]);
+    expect(revoked).toEqual(["blob:https://mail.example.com/1"]);
+  });
+
+  it("is offered only where the shell says so", async () => {
+    openPage(true, async (_command, args) => args?.fileName === "report.pdf");
+    expect(await canOpenInDefaultApp("report.pdf")).toBe(true);
+    expect(await canOpenInDefaultApp("page.html")).toBe(false);
+
+    delete page.__TAURI_INTERNALS__;
+    expect(await canOpenInDefaultApp("report.pdf")).toBe(false);
   });
 });

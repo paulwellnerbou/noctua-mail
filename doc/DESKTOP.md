@@ -11,7 +11,7 @@ On first launch the packaged app shows a start page (`src-tauri/start-page/`) th
 
 The choice is saved as `connection.json` in the app's config directory and can be changed later via **Connection…** in the application menu (the **File** menu on Windows and Linux). On later launches the start page opens the saved connection by itself; if that fails, it says why and asks again.
 
-The mail pages' commands (`open_detached_window`, `close_detached_window`, `set_window_title`, `show_notification`, `reveal_download`) are granted to the origin the app is connected to and to nothing else; only the start page may read or change the connection.
+The mail pages' commands (`open_detached_window`, `close_detached_window`, `set_window_title`, `show_notification`, `reveal_download`, `can_open_file`, `open_after_download`) are granted to the origin the app is connected to and to nothing else; only the start page may read or change the connection.
 
 ## Windows
 
@@ -42,6 +42,15 @@ The webview also saves whatever a server answers, so an error message would be s
 A failed download is reported through the window's error list where it has one (`reportError` in the main window), because a click on an error notice opens that list.
 
 The page never learns the path, which would tell a server the name of the user's home folder. To show the file it passes the id to `reveal_download`, and the shell shows only files it saved itself in this run (the last 50), and only to a page of the server that started the download.
+
+## Attachments
+
+A browser shows a PDF with a print button of its own. The webview on macOS has none, and nothing in the shell prints. In the shell an attachment preview therefore opens in a page with a bar (`app/attachment/window`) above the preview a browser shows:
+
+- **Download** is a download link like any other (see above).
+- **Open in default app** hands the file to the computer's own program for it, which can print it. The page announces the file to the shell (`open_after_download`) and then downloads it. The shell has the webview save it in a new folder of its own in the temporary folder (on Linux and macOS readable by the user only) and opens it from there. The shell does not delete these files; that is left to the system.
+
+A mail decides what its attachments are, so the shell opens only kinds of files that cannot run (`OPENABLE_EXTENSIONS`), which leaves out HTML and SVG. The page asks the shell (`can_open_file`) and shows the button only where it works; a shell older than the page does not know the command, and the button stays away.
 
 ## Links
 

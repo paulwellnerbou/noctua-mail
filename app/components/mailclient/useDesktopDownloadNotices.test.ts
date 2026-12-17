@@ -53,6 +53,12 @@ describe("buildDownloadNotice", () => {
     ]);
   });
 
+  it("says that a file could not be opened when it was not to be kept", () => {
+    const notice = buildDownloadNotice({ fileName: "report.pdf", success: false, toOpen: true }, () => {});
+
+    expect(notice).toMatchObject({ type: "error", title: "Could not open the file", description: "report.pdf" });
+  });
+
   it("reports a failed download without an action", () => {
     const notice = buildDownloadNotice(
       { fileName: "report.pdf", success: false },

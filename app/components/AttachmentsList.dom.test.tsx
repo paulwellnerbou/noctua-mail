@@ -1,7 +1,8 @@
 // Runs only under `bun run test:dom` (preloads happy-dom before component load).
 import { afterEach, describe, expect, it } from "bun:test";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import type { Attachment } from "@/lib/data";
+import { buildAttachmentWindowPath } from "@/lib/ui/attachmentWindow";
 import AttachmentsList from "./AttachmentsList";
 
 afterEach(cleanup);
@@ -53,5 +54,40 @@ describe("AttachmentsList", () => {
     // Remove control distinguishes image vs attachment and names the file.
     expect(getByLabelText("Remove image: sig.png")).toBeTruthy();
     expect(getByLabelText("Remove attachment: report.pdf")).toBeTruthy();
+  });
+
+  it("opens a preview in the desktop app in the window that has a bar", () => {
+    const page = window as unknown as Record<string, unknown>;
+    const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+    page.__TAURI_INTERNALS__ = {
+      invoke: async (command: string, args?: Record<string, unknown>) => void calls.push([command, args])
+    };
+    try {
+      const { getByLabelText } = render(<AttachmentsList attachments={[pdf]} htmlBody={htmlBody} />);
+      fireEvent.click(getByLabelText("Preview attachment"));
+    } finally {
+      delete page.__TAURI_INTERNALS__;
+    }
+
+    expect(calls.map(([command, args]) => [command, args?.url])).toEqual([
+      ["open_detached_window", buildAttachmentWindowPath(pdf.url ?? "", "report.pdf")]
+    ]);
+  });
+
+  it("opens a preview in a browser without it", () => {
+    const originalOpen = window.open;
+    const opened: string[] = [];
+    window.open = ((url: string) => {
+      opened.push(url);
+      return null;
+    }) as typeof window.open;
+    try {
+      const { getByLabelText } = render(<AttachmentsList attachments={[pdf]} htmlBody={htmlBody} />);
+      fireEvent.click(getByLabelText("Preview attachment"));
+    } finally {
+      window.open = originalOpen;
+    }
+
+    expect(opened).toEqual([`${pdf.url}?preview=1`]);
   });
 });

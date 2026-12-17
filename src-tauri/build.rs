@@ -9,6 +9,8 @@ fn main() {
             "set_window_title",
             "show_notification",
             "reveal_download",
+            "can_open_file",
+            "open_after_download",
             "connection_settings",
             "connect",
         ]),
