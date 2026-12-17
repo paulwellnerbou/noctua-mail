@@ -20,7 +20,7 @@ export function buildDownloadNotice(download: DesktopDownload, pushNotice: PushN
   if (!download.success) {
     return {
       type: "error",
-      title: "Download failed",
+      title: download.toOpen ? "Could not open the file" : "Download failed",
       description: download.fileName || undefined
     };
   }

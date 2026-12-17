@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { X, Download, Loader2, RotateCw } from "lucide-react";
 import { FileIcon, defaultStyles } from "react-file-icon";
 import type { Attachment } from "@/lib/data";
+import { isDesktopShell } from "@/lib/desktop";
+import { buildAttachmentWindowPath } from "@/lib/ui/attachmentWindow";
 import { openDetachedWindow } from "@/lib/ui/openDetachedWindow";
 import { formatByteSize } from "@/lib/ui/byteSize";
 import { formatAttachmentPageTitle } from "@/lib/appBranding";
@@ -64,6 +66,15 @@ export function getAttachmentDownloadHref(attachment: Pick<Attachment, "url" | "
   return appendQueryParam(href, "download", "1");
 }
 
+/**
+ * The attachment in a page of its own: `preview=1` asks the route for a titled
+ * shell so the window is named after the file rather than the attachment id
+ * in the URL.
+ */
+export function getAttachmentFrameHref(url: string) {
+  return appendQueryParam(url, "preview", "1");
+}
+
 export function getAttachmentPreviewHref(
   attachment: Pick<Attachment, "contentType" | "filename" | "url" | "dataUrl">
 ) {
@@ -83,9 +94,12 @@ function openAttachmentPreview(url: string, filename?: string) {
     return;
   }
 
-  // `preview=1` asks the route for a titled shell so the window is named
-  // after the file rather than the attachment id in the URL.
-  openDetachedWindow(appendQueryParam(url, "preview", "1"), options);
+  // The webview of the desktop app cannot print a PDF, so there the window
+  // gets a bar that hands the file to another app.
+  openDetachedWindow(
+    isDesktopShell() ? buildAttachmentWindowPath(url, filename) : getAttachmentFrameHref(url),
+    options
+  );
 }
 
 function triggerDownload(href: string, filename?: string) {

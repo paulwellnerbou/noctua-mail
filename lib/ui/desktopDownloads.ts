@@ -1,5 +1,5 @@
 import { invokeDesktopCommand, isDesktopShell, onDesktopEvent } from "@/lib/desktop";
-import { saveFile } from "./saveFile";
+import { saveFile, saveFileFrom } from "./saveFile";
 
 /**
  * A download of this page that ended. The shell keeps the path of a saved
@@ -7,7 +7,12 @@ import { saveFile } from "./saveFile";
  */
 export type DesktopDownload =
   | { success: true; fileName: string; id: number }
-  | { success: false; fileName: string };
+  | {
+      success: false;
+      fileName: string;
+      /** The file was meant to be opened in its default app, not kept. */
+      toOpen?: boolean;
+    };
 
 /**
  * The shell raises this DOM event on the page that started a download. The
@@ -45,6 +50,10 @@ function fileNameFrom(response: Response): string {
   return /filename="([^"]*)"/i.exec(header)?.[1] ?? "";
 }
 
+function reportFailure(failed: DesktopDownload & { success: false }) {
+  window.dispatchEvent(new CustomEvent(DOWNLOAD_FINISHED_EVENT, { detail: failed }));
+}
+
 async function fetchAndSave(url: string, givenName: string): Promise<void> {
   let fileName = givenName;
   try {
@@ -53,8 +62,40 @@ async function fetchAndSave(url: string, givenName: string): Promise<void> {
     if (!response.ok) throw new Error(`The server answered ${response.status}.`);
     saveFile(await response.blob(), fileName);
   } catch {
-    const failed: DesktopDownload = { success: false, fileName };
-    window.dispatchEvent(new CustomEvent(DOWNLOAD_FINISHED_EVENT, { detail: failed }));
+    reportFailure({ success: false, fileName });
+  }
+}
+
+/**
+ * Whether `openInDefaultApp` takes a file of this name. Only the shell knows:
+ * it refuses kinds of files that could run. False in a browser, and in a shell
+ * too old to open files.
+ */
+export async function canOpenInDefaultApp(fileName: string): Promise<boolean> {
+  try {
+    return (await invokeDesktopCommand("can_open_file", { fileName })) === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fetches the file at `url` and has the desktop shell open it in the
+ * computer's default app for it. What goes wrong is reported like a download
+ * that failed.
+ */
+export async function openInDefaultApp(url: string, fileName: string): Promise<void> {
+  let fileUrl = "";
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+    fileUrl = URL.createObjectURL(await response.blob());
+    // The shell has to know of the download before the webview starts it.
+    await invokeDesktopCommand("open_after_download", { url: fileUrl, fileName });
+    saveFileFrom(fileUrl, fileName);
+  } catch {
+    if (fileUrl) URL.revokeObjectURL(fileUrl);
+    reportFailure({ success: false, fileName, toOpen: true });
   }
 }
 

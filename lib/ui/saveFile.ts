@@ -4,7 +4,11 @@
  * other download.
  */
 export function saveFile(file: Blob, fileName: string): void {
-  const url = URL.createObjectURL(file);
+  saveFileFrom(URL.createObjectURL(file), fileName);
+}
+
+/** `saveFile` for a file that already has its object URL, which ends with this. */
+export function saveFileFrom(url: string, fileName: string): void {
   const link = document.createElement("a");
   link.href = url;
   link.download = fileName;
