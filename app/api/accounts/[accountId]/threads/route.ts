@@ -7,7 +7,7 @@ import {
 import { enrichMessagesWithThreadTopics } from "@/app/api/_helpers/enrichMessagesWithThreadTopics";
 import { rejectOverlongSearchQuery } from "@/app/api/_helpers/searchQueryLength";
 import { listThreads } from "@/lib/db";
-import { parseTodayStartMs } from "@/lib/messageGrouping";
+import { parseDayStarts } from "@/lib/messageGrouping";
 import { normalizeThreadDateSource } from "@/lib/threadDate";
 
 export async function GET(request: Request, { params }: AccountRouteParams) {
@@ -24,7 +24,7 @@ export async function GET(request: Request, { params }: AccountRouteParams) {
   const page = Number(searchParams.get("page") ?? "1") || 1;
   const pageSize = Number(searchParams.get("pageSize") ?? "300") || 300;
   const groupBy = searchParams.get("groupBy") ?? "date";
-  const todayStartMs = parseTodayStartMs(searchParams.get("todayStartMs"));
+  const dayStarts = parseDayStarts(searchParams.get("dayStarts"));
   const threadDateSource = normalizeThreadDateSource(searchParams.get("threadDateSource"));
   const fields = searchParams.get("fields")?.split(",").filter(Boolean) ?? [];
   const folderId = searchParams.get("folderId");
@@ -41,7 +41,7 @@ export async function GET(request: Request, { params }: AccountRouteParams) {
     page,
     pageSize,
     groupBy,
-    todayStartMs,
+    dayStarts,
     threadDateSource,
     fields,
     query,

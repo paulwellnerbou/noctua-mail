@@ -23,11 +23,6 @@ export type InviteDeckEventBounds = {
   eventLastEndAtMs?: number | null;
 };
 
-export function getLocalDayStartMs(timestampMs = Date.now()) {
-  const date = new Date(timestampMs);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
 function getLocalDateOrdinal(date: Date) {
   return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS);
 }
@@ -46,36 +41,58 @@ export function buildWeekGroupKey(timestampMs: number) {
   return `${year}-W${String(week).padStart(2, "0")}`;
 }
 
+/** Midnights that separate the groups relative to the current day. */
+export type DayStarts = {
+  today: number;
+  yesterday: number;
+  weekAgo: number;
+};
+
+/** Counts in calendar days, because a day with a clock change is not 24 hours long. */
+export function getLocalDayStarts(timestampMs = Date.now()): DayStarts {
+  const date = new Date(timestampMs);
+  const startOfDaysAgo = (days: number) =>
+    new Date(date.getFullYear(), date.getMonth(), date.getDate() - days).getTime();
+  return { today: startOfDaysAgo(0), yesterday: startOfDaysAgo(1), weekAgo: startOfDaysAgo(7) };
+}
+
 /** Whether the groups are relative to the current day, so that they go stale at midnight. */
 export function isTodayRelativeGroupBy(groupBy: string) {
   return groupBy === "date" || groupBy === INVITE_DECK_GROUP_BY;
 }
 
+/** The `dayStarts` value of a list request; `parseDayStarts` reads it back. */
+export function serializeDayStarts({ today, yesterday, weekAgo }: DayStarts) {
+  return [today, yesterday, weekAgo].join(",");
+}
+
 /**
- * Reads the start of the client's day from a request. The server's time zone
- * can differ from the user's, so "Today" has to begin at the user's midnight.
- * Undefined (the server's own day applies) when the client sent none.
+ * Reads the client's day starts from a request. The server's time zone can
+ * differ from the user's, so the groups have to change at the user's midnight.
+ * Undefined (the server's own days apply) when the client sent none.
  */
-export function parseTodayStartMs(value: unknown): number | undefined {
-  const parsed = Number(value ?? Number.NaN);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+export function parseDayStarts(value: unknown): DayStarts | undefined {
+  if (typeof value !== "string") return undefined;
+  const parts = value.split(",").map(Number);
+  if (parts.length !== 3 || !parts.every(Number.isSafeInteger)) return undefined;
+  const [today, yesterday, weekAgo] = parts;
+  if (!(today > yesterday && yesterday > weekAgo && weekAgo > 0)) return undefined;
+  return { today, yesterday, weekAgo };
 }
 
 export function buildTimeGroupKey(
   timestampMs: number,
   groupBy: string,
-  todayStart = getLocalDayStartMs()
+  dayStarts = getLocalDayStarts()
 ) {
   if (groupBy === INVITE_DECK_GROUP_BY) {
-    return timestampMs >= todayStart ? "UPCOMING" : "PAST";
+    return timestampMs >= dayStarts.today ? "UPCOMING" : "PAST";
   }
 
   if (groupBy === "date") {
-    const yesterdayStart = todayStart - DAY_MS;
-    const weekStart = todayStart - 7 * DAY_MS;
-    if (timestampMs >= todayStart) return "Today";
-    if (timestampMs >= yesterdayStart) return "Yesterday";
-    if (timestampMs >= weekStart) return "This Week";
+    if (timestampMs >= dayStarts.today) return "Today";
+    if (timestampMs >= dayStarts.yesterday) return "Yesterday";
+    if (timestampMs >= dayStarts.weekAgo) return "This Week";
     return "Older";
   }
 
@@ -86,7 +103,7 @@ export function buildMessageGroupKey(
   message: Pick<Message, "dateValue" | "from" | "folderId">,
   groupBy: string,
   dateValueOverride?: number,
-  todayStartMs?: number
+  dayStarts?: DayStarts
 ) {
   const effectiveDateValue =
     typeof dateValueOverride === "number" && Number.isFinite(dateValueOverride)
@@ -95,7 +112,7 @@ export function buildMessageGroupKey(
   const date = new Date(effectiveDateValue);
 
   if (isTodayRelativeGroupBy(groupBy)) {
-    return buildTimeGroupKey(effectiveDateValue, groupBy, todayStartMs);
+    return buildTimeGroupKey(effectiveDateValue, groupBy, dayStarts);
   }
   if (groupBy === EVENT_GROUP_BY) {
     return "Other";

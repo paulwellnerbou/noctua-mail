@@ -161,7 +161,8 @@ describe("useMessageData day change", () => {
     });
     await settle();
   };
-  const requestedDay = (url: string) => new URLSearchParams(url.split("?")[1]).get("todayStartMs");
+  const requestedDay = (url: string) =>
+    new URLSearchParams(url.split("?")[1]).get("dayStarts")?.split(",")[0];
 
   function createListFetch() {
     const urls: string[] = [];

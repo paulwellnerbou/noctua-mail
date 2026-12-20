@@ -103,7 +103,12 @@ import MessageViewOrchestrator, {
 } from "./mailclient/message/MessageViewOrchestrator";
 import { TODO_FLAG, DONE_FLAG } from "@/lib/messageFlags";
 import { mergeLocalOnlyMessageState } from "@/lib/messageLocalState";
-import { EVENT_GROUP_BY, INVITE_DECK_GROUP_BY } from "@/lib/messageGrouping";
+import {
+  EVENT_GROUP_BY,
+  getLocalDayStarts,
+  INVITE_DECK_GROUP_BY,
+  serializeDayStarts
+} from "@/lib/messageGrouping";
 import {
   DEFAULT_THREAD_DATE_SOURCE,
   type ThreadDateSource
@@ -4419,7 +4424,7 @@ export default function MailClient({
           body: JSON.stringify({
             threadIds,
             groupBy,
-            todayStartMs: listTodayStartMs,
+            dayStarts: serializeDayStarts(getLocalDayStarts(listTodayStartMs)),
             threadDateSource
           })
         });

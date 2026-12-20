@@ -6,7 +6,7 @@ import {
 } from "@/app/api/_helpers/accountContext";
 import { enrichMessagesWithThreadTopics } from "@/app/api/_helpers/enrichMessagesWithThreadTopics";
 import { listThreadMessages } from "@/lib/db";
-import { parseTodayStartMs } from "@/lib/messageGrouping";
+import { parseDayStarts } from "@/lib/messageGrouping";
 import { normalizeThreadDateSource } from "@/lib/threadDate";
 
 export async function POST(request: Request, { params }: AccountRouteParams) {
@@ -15,7 +15,7 @@ export async function POST(request: Request, { params }: AccountRouteParams) {
     threadIds?: string[];
     messageIds?: string[];
     groupBy?: string;
-    todayStartMs?: number;
+    dayStarts?: string;
     threadDateSource?: string;
   };
   const accountId = await getAccountIdFromParams(params);
@@ -42,7 +42,7 @@ export async function POST(request: Request, { params }: AccountRouteParams) {
     threadIds,
     messageIds,
     groupBy,
-    todayStartMs: parseTodayStartMs(payload.todayStartMs),
+    dayStarts: parseDayStarts(payload.dayStarts),
     threadDateSource
   });
   await enrichMessagesWithThreadTopics(data.items, {

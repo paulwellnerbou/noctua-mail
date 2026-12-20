@@ -5,7 +5,12 @@ import {
   buildAccountThreadsPath
 } from "@/lib/accountApiPaths";
 import type { MessageListSortBy } from "@/lib/messageListSort";
-import { INVITE_DECK_GROUP_BY, isTodayRelativeGroupBy } from "@/lib/messageGrouping";
+import {
+  getLocalDayStarts,
+  INVITE_DECK_GROUP_BY,
+  isTodayRelativeGroupBy,
+  serializeDayStarts
+} from "@/lib/messageGrouping";
 import type { ThreadDateSource } from "@/lib/threadDate";
 import type { SearchBadgesState } from "./useSearchState";
 
@@ -68,7 +73,7 @@ export function buildMessageListQueryUrl(opts: BuildMessageListQueryUrlOptions):
   });
 
   if (isTodayRelativeGroupBy(opts.groupBy)) {
-    params.set("todayStartMs", String(opts.todayStartMs));
+    params.set("dayStarts", serializeDayStarts(getLocalDayStarts(opts.todayStartMs)));
   }
 
   if (opts.supportsThreads) {

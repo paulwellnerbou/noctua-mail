@@ -36,9 +36,12 @@ const account: Account = {
   smtp: { host: "smtp.example.test", ...server }
 };
 
-// Far from the day the tests run on, so the server's own day cannot give the
-// expected groups by accident.
-const todayStartMs = Date.UTC(2026, 1, 27, 23);
+// The day after clocks went back in Germany: "Yesterday" is 25 hours long.
+const dayStarts = {
+  today: Date.parse("2026-10-26T00:00:00+01:00"),
+  yesterday: Date.parse("2026-10-25T00:00:00+02:00"),
+  weekAgo: Date.parse("2026-10-19T00:00:00+02:00")
+};
 const MINUTE_MS = 60_000;
 
 function buildMessage(key: string, dateValue: number): Message {
@@ -59,38 +62,48 @@ function buildMessage(key: string, dateValue: number): Message {
   };
 }
 
-describe("grouping by the client's day", () => {
-  test("splits Today and Yesterday at the given start in every list", async () => {
-    const before = buildMessage("before", todayStartMs - MINUTE_MS);
-    const after = buildMessage("after", todayStartMs + MINUTE_MS);
+describe("grouping by the client's days", () => {
+  test("changes group at each given midnight in every list", async () => {
+    const boundaries = [
+      ["today", dayStarts.today, "Today"],
+      ["before-today", dayStarts.today - MINUTE_MS, "Yesterday"],
+      ["yesterday", dayStarts.yesterday, "Yesterday"],
+      ["before-yesterday", dayStarts.yesterday - MINUTE_MS, "This Week"],
+      ["week-ago", dayStarts.weekAgo, "This Week"],
+      ["before-week-ago", dayStarts.weekAgo - MINUTE_MS, "Older"]
+    ] as const;
+    const messages = boundaries.map(([key, dateValue]) => buildMessage(key, dateValue));
     await upsertAccount(account);
     await saveFoldersForAccount(accountId, [folder]);
-    await upsertMessages(accountId, folder.id, [before, after]);
+    await upsertMessages(accountId, folder.id, messages);
 
-    const page = { accountId, page: 1, pageSize: 50, groupBy: "date", todayStartMs };
-    const expectedKeys = { [before.id]: "Yesterday", [after.id]: "Today" };
-    const expectedGroups = [
-      { key: "Today", label: "Today", count: 1 },
-      { key: "Yesterday", label: "Yesterday", count: 1 }
-    ];
+    const page = { accountId, page: 1, pageSize: 50, groupBy: "date", dayStarts };
+    const expectedKeys = Object.fromEntries(
+      boundaries.map(([, , groupKey], index) => [messages[index].id, groupKey])
+    );
     const groupKeys = (items: Message[]) =>
       Object.fromEntries(items.map((item) => [item.id, item.groupKey]));
 
     for (const list of [listMessages, listThreads]) {
       const result = await list({ ...page, folderId: folder.id });
       expect(groupKeys(result.items)).toEqual(expectedKeys);
-      expect(result.groups).toEqual(expectedGroups);
+      expect(result.groups?.map(({ key, count }) => [key, count])).toEqual([
+        ["Today", 1],
+        ["Yesterday", 2],
+        ["This Week", 2],
+        ["Older", 1]
+      ]);
     }
 
-    const related = await listRelatedMessages({ ...page, relatedId: before.id });
-    expect(groupKeys(related.items)[before.id]).toBe("Yesterday");
-    expect(related.groups).toContainEqual(expectedGroups[1]);
+    const beforeYesterday = messages[3];
+    const related = await listRelatedMessages({ ...page, relatedId: beforeYesterday.id });
+    expect(groupKeys(related.items)[beforeYesterday.id]).toBe("This Week");
 
     const thread = await listThreadMessages({
       accountId,
-      threadIds: [before.threadId, after.threadId],
+      threadIds: messages.map((message) => message.threadId),
       groupBy: "date",
-      todayStartMs
+      dayStarts
     });
     expect(groupKeys(thread.items)).toEqual(expectedKeys);
   });

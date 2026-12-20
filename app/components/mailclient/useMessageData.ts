@@ -15,7 +15,7 @@ import type { SearchBadgesState } from "./useSearchState";
 import { buildMessageListQueryUrl } from "./messageListQueryUrl";
 import type { ThreadDateSource } from "@/lib/threadDate";
 import type { MessageListSortBy } from "@/lib/messageListSort";
-import { getLocalDayStartMs, isTodayRelativeGroupBy } from "@/lib/messageGrouping";
+import { getLocalDayStarts, isTodayRelativeGroupBy } from "@/lib/messageGrouping";
 import { useMinuteTick } from "@/lib/ui/minuteTick";
 
 type ApiFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -85,7 +85,7 @@ export function useMessageData({
   const [refreshingMessages, setRefreshingMessages] = useState(false);
   const [messageListError, setMessageListError] = useState<string | null>(null);
   // The day the loaded list is grouped for.
-  const [listTodayStartMs, setListTodayStartMs] = useState(() => getLocalDayStartMs());
+  const [listTodayStartMs, setListTodayStartMs] = useState(() => getLocalDayStarts().today);
 
   const filteredSearchRefreshTimerRef = useRef<number | null>(null);
   const lastRequestRef = useRef<{ key: string; page: number } | null>(null);
@@ -206,7 +206,7 @@ export function useMessageData({
       const requestMutationVersion = messageMutationVersionRef.current;
       lastRequestRef.current = { key: requestKey, page: messagesPage };
       // Later pages join the groups of the first one, so they keep its day.
-      const requestTodayStartMs = messagesPage === 1 ? getLocalDayStartMs() : listTodayStartMs;
+      const requestTodayStartMs = messagesPage === 1 ? getLocalDayStarts().today : listTodayStartMs;
       const controller = new AbortController();
       activeRequestAbortRef.current = controller;
       try {
@@ -317,7 +317,7 @@ export function useMessageData({
     setRefreshingMessages(true);
     const requestKey = messagesKey;
     const requestMutationVersion = messageMutationVersionRef.current;
-    const requestTodayStartMs = getLocalDayStartMs();
+    const requestTodayStartMs = getLocalDayStarts().today;
     try {
       const messageRes = await apiFetch(buildQueryUrl(1, requestTodayStartMs));
       if (!messageRes.ok) {
@@ -387,7 +387,7 @@ export function useMessageData({
   // failed refresh leaves the list's day behind, so the next tick tries again.
   useMinuteTick(() => {
     if (!activeAccountId || authState !== "ok" || !isTodayRelativeGroupBy(groupBy)) return;
-    if (listTodayStartMs === getLocalDayStartMs()) return;
+    if (listTodayStartMs === getLocalDayStarts().today) return;
     if (refreshingMessages || activeRequestAbortRef.current !== null) return;
     refreshMailboxData().catch((error) => {
       console.warn("[noctua] list refresh for the new day failed", error);
