@@ -7,6 +7,7 @@ import {
   DATE_GROUP_ORDER,
   INVITE_DECK_GROUP_BY,
   INVITE_DECK_GROUP_ORDER,
+  parseTodayStartMs,
   sortGroupsForGroupBy
 } from "./messageGrouping";
 
@@ -15,25 +16,35 @@ function localDateMs(year: number, monthIndex: number, day: number, hour = 0) {
 }
 
 describe("buildTimeGroupKey", () => {
-  const nowMs = localDateMs(2026, 1, 28, 12);
+  const todayStartMs = localDateMs(2026, 1, 28);
 
   it("keeps invite deck grouped into UPCOMING and PAST", () => {
-    expect(buildTimeGroupKey(localDateMs(2026, 1, 28, 9), INVITE_DECK_GROUP_BY, nowMs)).toBe(
+    expect(buildTimeGroupKey(localDateMs(2026, 1, 28, 9), INVITE_DECK_GROUP_BY, todayStartMs)).toBe(
       "UPCOMING"
     );
-    expect(buildTimeGroupKey(localDateMs(2026, 2, 2, 9), INVITE_DECK_GROUP_BY, nowMs)).toBe(
+    expect(buildTimeGroupKey(localDateMs(2026, 2, 2, 9), INVITE_DECK_GROUP_BY, todayStartMs)).toBe(
       "UPCOMING"
     );
-    expect(buildTimeGroupKey(localDateMs(2026, 1, 27, 23), INVITE_DECK_GROUP_BY, nowMs)).toBe(
+    expect(buildTimeGroupKey(localDateMs(2026, 1, 27, 23), INVITE_DECK_GROUP_BY, todayStartMs)).toBe(
       "PAST"
     );
   });
 
   it("keeps standard date grouping unchanged", () => {
-    expect(buildTimeGroupKey(localDateMs(2026, 1, 28, 9), "date", nowMs)).toBe("Today");
-    expect(buildTimeGroupKey(localDateMs(2026, 1, 27, 12), "date", nowMs)).toBe("Yesterday");
-    expect(buildTimeGroupKey(localDateMs(2026, 1, 24, 12), "date", nowMs)).toBe("This Week");
-    expect(buildTimeGroupKey(localDateMs(2026, 1, 10, 12), "date", nowMs)).toBe("Older");
+    expect(buildTimeGroupKey(localDateMs(2026, 1, 28, 9), "date", todayStartMs)).toBe("Today");
+    expect(buildTimeGroupKey(localDateMs(2026, 1, 27, 12), "date", todayStartMs)).toBe("Yesterday");
+    expect(buildTimeGroupKey(localDateMs(2026, 1, 24, 12), "date", todayStartMs)).toBe("This Week");
+    expect(buildTimeGroupKey(localDateMs(2026, 1, 10, 12), "date", todayStartMs)).toBe("Older");
+  });
+});
+
+describe("parseTodayStartMs", () => {
+  it("accepts a timestamp and ignores anything else", () => {
+    expect(parseTodayStartMs("1771974000000")).toBe(1771974000000);
+    expect(parseTodayStartMs(1771974000000)).toBe(1771974000000);
+    for (const value of [null, undefined, "", "0", "-5", "1.5", "tomorrow", Infinity]) {
+      expect(parseTodayStartMs(value)).toBeUndefined();
+    }
   });
 });
 

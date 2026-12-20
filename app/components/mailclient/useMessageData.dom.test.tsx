@@ -1,5 +1,5 @@
 // Runs only under `bun run test:dom`, which preloads happy-dom.
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { useRef } from "react";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { Message } from "@/lib/data";
@@ -135,5 +135,84 @@ describe("useMessageData page requests", () => {
     expect(calls).toHaveLength(1);
     unmount();
     expect(calls[0].signal.aborted).toBe(true);
+  });
+});
+
+describe("useMessageData day change", () => {
+  const evening = new Date(2026, 11, 19, 23, 58, 30);
+  const dayStart = (day: number) => String(new Date(2026, 11, day).getTime());
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(evening);
+  });
+  afterEach(() => {
+    cleanup();
+    jest.useRealTimers();
+  });
+
+  const settle = () =>
+    act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+  const advance = async (ms: number) => {
+    act(() => {
+      jest.advanceTimersByTime(ms);
+    });
+    await settle();
+  };
+  const requestedDay = (url: string) => new URLSearchParams(url.split("?")[1]).get("todayStartMs");
+
+  function createListFetch() {
+    const urls: string[] = [];
+    const state = { offline: false };
+    const apiFetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      urls.push(url);
+      if (state.offline) throw new TypeError("Failed to fetch");
+      const groupKey = requestedDay(url) === dayStart(19) ? "Today" : "Yesterday";
+      return Response.json({
+        items: [{ id: "m-1", accountId: "acc-1", groupKey }],
+        groups: [{ key: groupKey, label: groupKey, count: 1 }],
+        hasMore: false,
+        total: 1
+      });
+    };
+    return { urls, state, apiFetch };
+  }
+
+  it("regroups the open list once after midnight", async () => {
+    const { urls, apiFetch } = createListFetch();
+    const { result } = renderMessageData(apiFetch, []);
+    await settle();
+    expect(urls.map(requestedDay)).toEqual([dayStart(19)]);
+
+    await advance(60_000);
+    expect(urls).toHaveLength(1);
+    expect(result.current.messages[0].groupKey).toBe("Today");
+
+    await advance(60_000);
+    expect(urls.map(requestedDay)).toEqual([dayStart(19), dayStart(20)]);
+    expect(result.current.messages[0].groupKey).toBe("Yesterday");
+    expect(result.current.groupMeta.map((group) => group.key)).toEqual(["Yesterday"]);
+
+    await advance(5 * 60_000);
+    expect(urls).toHaveLength(2);
+  });
+
+  it("tries again when the refresh after midnight fails", async () => {
+    const { urls, state, apiFetch } = createListFetch();
+    const { result } = renderMessageData(apiFetch, []);
+    await settle();
+
+    state.offline = true;
+    await advance(2 * 60_000);
+    expect(urls).toHaveLength(2);
+    expect(result.current.messages[0].groupKey).toBe("Today");
+
+    state.offline = false;
+    await advance(60_000);
+    expect(urls).toHaveLength(3);
+    expect(result.current.messages[0].groupKey).toBe("Yesterday");
   });
 });

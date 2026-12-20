@@ -15,6 +15,8 @@ import type { SearchBadgesState } from "./useSearchState";
 import { buildMessageListQueryUrl } from "./messageListQueryUrl";
 import type { ThreadDateSource } from "@/lib/threadDate";
 import type { MessageListSortBy } from "@/lib/messageListSort";
+import { getLocalDayStartMs, isTodayRelativeGroupBy } from "@/lib/messageGrouping";
+import { useMinuteTick } from "@/lib/ui/minuteTick";
 
 type ApiFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -82,6 +84,8 @@ export function useMessageData({
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [refreshingMessages, setRefreshingMessages] = useState(false);
   const [messageListError, setMessageListError] = useState<string | null>(null);
+  // The day the loaded list is grouped for.
+  const [listTodayStartMs, setListTodayStartMs] = useState(() => getLocalDayStartMs());
 
   const filteredSearchRefreshTimerRef = useRef<number | null>(null);
   const lastRequestRef = useRef<{ key: string; page: number } | null>(null);
@@ -166,11 +170,12 @@ export function useMessageData({
     });
   };
 
-  const buildQueryUrl = (page: number) =>
+  const buildQueryUrl = (page: number, todayStartMs: number) =>
     buildMessageListQueryUrl({
       accountId: activeAccountId,
       page,
       groupBy,
+      todayStartMs,
       searchScope,
       activeFolderId,
       currentSearchExcludedFolderIds,
@@ -200,11 +205,13 @@ export function useMessageData({
       const requestKey = messagesKey;
       const requestMutationVersion = messageMutationVersionRef.current;
       lastRequestRef.current = { key: requestKey, page: messagesPage };
+      // Later pages join the groups of the first one, so they keep its day.
+      const requestTodayStartMs = messagesPage === 1 ? getLocalDayStartMs() : listTodayStartMs;
       const controller = new AbortController();
       activeRequestAbortRef.current = controller;
       try {
         setLoadingMessages(true);
-        const messagesRes = await apiFetch(buildQueryUrl(messagesPage), {
+        const messagesRes = await apiFetch(buildQueryUrl(messagesPage, requestTodayStartMs), {
           signal: controller.signal
         });
         if (messagesRes.ok) {
@@ -272,6 +279,7 @@ export function useMessageData({
               ? data.groups
               : computeGroupMeta(items);
             setGroupMeta(nextMeta);
+            setListTodayStartMs(requestTodayStartMs);
             setCollapsedGroups((prev) => mergeCollapsedGroupsWithMeta(prev, nextMeta));
             setCollapsedThreads((prev) => mergeCollapsedThreadsWithMessages(prev, items));
           }
@@ -309,8 +317,9 @@ export function useMessageData({
     setRefreshingMessages(true);
     const requestKey = messagesKey;
     const requestMutationVersion = messageMutationVersionRef.current;
+    const requestTodayStartMs = getLocalDayStartMs();
     try {
-      const messageRes = await apiFetch(buildQueryUrl(1));
+      const messageRes = await apiFetch(buildQueryUrl(1, requestTodayStartMs));
       if (!messageRes.ok) {
         const message = await readErrorMessage(messageRes);
         reportError(message || "Failed to refresh mailbox data.");
@@ -364,6 +373,7 @@ export function useMessageData({
         setRelatedContext(null);
       }
       setGroupMeta(nextMeta);
+      setListTodayStartMs(requestTodayStartMs);
       setCollapsedGroups((prev) => mergeCollapsedGroupsWithMeta(prev, nextMeta));
       setCollapsedThreads((prev) => mergeCollapsedThreadsWithMessages(prev, nextMessages));
       setMessageListError(null);
@@ -372,6 +382,17 @@ export function useMessageData({
       setRefreshingMessages(false);
     }
   };
+
+  // "Today" and "Yesterday" move on at midnight even when no mail arrives. A
+  // failed refresh leaves the list's day behind, so the next tick tries again.
+  useMinuteTick(() => {
+    if (!activeAccountId || authState !== "ok" || !isTodayRelativeGroupBy(groupBy)) return;
+    if (listTodayStartMs === getLocalDayStartMs()) return;
+    if (refreshingMessages || activeRequestAbortRef.current !== null) return;
+    refreshMailboxData().catch((error) => {
+      console.warn("[noctua] list refresh for the new day failed", error);
+    });
+  });
 
   const queueFilteredSearchRefresh = (hasFilteredSearchCriteria: boolean) => {
     if (!hasFilteredSearchCriteria) return;
@@ -391,6 +412,7 @@ export function useMessageData({
     setMessages,
     groupMeta,
     setGroupMeta,
+    listTodayStartMs,
     messagesPage,
     setMessagesPage,
     hasMoreMessages,

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getAccountIdFromParams, requireAccountContext, type AccountRouteParams } from "@/app/api/_helpers/accountContext";
 import { enrichMessagesWithThreadTopics } from "@/app/api/_helpers/enrichMessagesWithThreadTopics";
 import { listRelatedMessages } from "@/lib/db";
+import { parseTodayStartMs } from "@/lib/messageGrouping";
 
 export async function GET(request: Request, { params }: AccountRouteParams) {
   const { searchParams } = new URL(request.url);
@@ -20,6 +21,7 @@ export async function GET(request: Request, { params }: AccountRouteParams) {
   const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
   const pageSize = Math.max(1, Math.min(1000, Number(searchParams.get("pageSize") ?? "300") || 300));
   const groupBy = searchParams.get("groupBy") ?? "date";
+  const todayStartMs = parseTodayStartMs(searchParams.get("todayStartMs"));
   const badges = searchParams.get("badges")?.split(",").filter(Boolean);
   const excludedFolderIdsParam = searchParams.get("excludeFolderIds");
   const excludedFolderIds = excludedFolderIdsParam
@@ -33,6 +35,7 @@ export async function GET(request: Request, { params }: AccountRouteParams) {
     page,
     pageSize,
     groupBy,
+    todayStartMs,
     badges,
     attachmentsOnly,
     excludedFolderIds

@@ -5,7 +5,7 @@ import {
   buildAccountThreadsPath
 } from "@/lib/accountApiPaths";
 import type { MessageListSortBy } from "@/lib/messageListSort";
-import { INVITE_DECK_GROUP_BY } from "@/lib/messageGrouping";
+import { INVITE_DECK_GROUP_BY, isTodayRelativeGroupBy } from "@/lib/messageGrouping";
 import type { ThreadDateSource } from "@/lib/threadDate";
 import type { SearchBadgesState } from "./useSearchState";
 
@@ -32,6 +32,8 @@ export type BuildMessageListQueryUrlOptions = {
   accountId: string;
   page: number;
   groupBy: string;
+  /** Start of the user's day, which "Today" is grouped by. */
+  todayStartMs: number;
   searchScope: "folder" | "all";
   activeFolderId: string;
   currentSearchExcludedFolderIds: string[];
@@ -64,6 +66,10 @@ export function buildMessageListQueryUrl(opts: BuildMessageListQueryUrlOptions):
     pageSize: String(pageSize),
     groupBy: opts.groupBy
   });
+
+  if (isTodayRelativeGroupBy(opts.groupBy)) {
+    params.set("todayStartMs", String(opts.todayStartMs));
+  }
 
   if (opts.supportsThreads) {
     params.set("threadDateSource", opts.threadDateSource);

@@ -23,7 +23,7 @@ export type InviteDeckEventBounds = {
   eventLastEndAtMs?: number | null;
 };
 
-function getLocalDayStartMs(timestampMs: number) {
+export function getLocalDayStartMs(timestampMs = Date.now()) {
   const date = new Date(timestampMs);
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 }
@@ -46,9 +46,26 @@ export function buildWeekGroupKey(timestampMs: number) {
   return `${year}-W${String(week).padStart(2, "0")}`;
 }
 
-export function buildTimeGroupKey(timestampMs: number, groupBy: string, nowMs = Date.now()) {
-  const todayStart = getLocalDayStartMs(nowMs);
+/** Whether the groups are relative to the current day, so that they go stale at midnight. */
+export function isTodayRelativeGroupBy(groupBy: string) {
+  return groupBy === "date" || groupBy === INVITE_DECK_GROUP_BY;
+}
 
+/**
+ * Reads the start of the client's day from a request. The server's time zone
+ * can differ from the user's, so "Today" has to begin at the user's midnight.
+ * Undefined (the server's own day applies) when the client sent none.
+ */
+export function parseTodayStartMs(value: unknown): number | undefined {
+  const parsed = Number(value ?? Number.NaN);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+export function buildTimeGroupKey(
+  timestampMs: number,
+  groupBy: string,
+  todayStart = getLocalDayStartMs()
+) {
   if (groupBy === INVITE_DECK_GROUP_BY) {
     return timestampMs >= todayStart ? "UPCOMING" : "PAST";
   }
@@ -68,7 +85,8 @@ export function buildTimeGroupKey(timestampMs: number, groupBy: string, nowMs = 
 export function buildMessageGroupKey(
   message: Pick<Message, "dateValue" | "from" | "folderId">,
   groupBy: string,
-  dateValueOverride?: number
+  dateValueOverride?: number,
+  todayStartMs?: number
 ) {
   const effectiveDateValue =
     typeof dateValueOverride === "number" && Number.isFinite(dateValueOverride)
@@ -76,8 +94,8 @@ export function buildMessageGroupKey(
       : message.dateValue;
   const date = new Date(effectiveDateValue);
 
-  if (groupBy === "date" || groupBy === INVITE_DECK_GROUP_BY) {
-    return buildTimeGroupKey(effectiveDateValue, groupBy);
+  if (isTodayRelativeGroupBy(groupBy)) {
+    return buildTimeGroupKey(effectiveDateValue, groupBy, todayStartMs);
   }
   if (groupBy === EVENT_GROUP_BY) {
     return "Other";

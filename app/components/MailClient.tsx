@@ -1223,6 +1223,7 @@ export default function MailClient({
     setMessages,
     groupMeta,
     setGroupMeta,
+    listTodayStartMs,
     setMessagesPage,
     hasMoreMessages,
     setHasMoreMessages,
@@ -4418,6 +4419,7 @@ export default function MailClient({
           body: JSON.stringify({
             threadIds,
             groupBy,
+            todayStartMs: listTodayStartMs,
             threadDateSource
           })
         });
@@ -4463,6 +4465,7 @@ export default function MailClient({
     activeAccountId,
     activeFolderId,
     groupBy,
+    listTodayStartMs,
     threadDateSource,
     includeThreadAcrossFoldersForList,
     searchScope,
