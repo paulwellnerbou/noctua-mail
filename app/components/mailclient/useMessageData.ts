@@ -93,6 +93,9 @@ export function useMessageData({
   // right away instead of waiting for a superseded response.
   const activeRequestAbortRef = useRef<AbortController | null>(null);
   const messageMutationVersionRef = useRef(0);
+  // Counts the refreshes that replaced the list. A page requested before one of
+  // them belongs to the list it replaced and must not be added to the new one.
+  const refreshVersionRef = useRef(0);
   const listReplacementLogFingerprintRef = useRef("");
 
   // Cleanup filteredSearchRefreshTimer on unmount
@@ -204,6 +207,7 @@ export function useMessageData({
       }
       const requestKey = messagesKey;
       const requestMutationVersion = messageMutationVersionRef.current;
+      const requestRefreshVersion = refreshVersionRef.current;
       lastRequestRef.current = { key: requestKey, page: messagesPage };
       // Later pages join the groups of the first one, so they keep its day.
       const requestTodayStartMs = messagesPage === 1 ? getLocalDayStarts().today : listTodayStartMs;
@@ -238,6 +242,11 @@ export function useMessageData({
           if (currentKeyRef.current !== requestKey) return;
           if (messageMutationVersionRef.current !== requestMutationVersion) {
             lastRequestRef.current = null;
+            return;
+          }
+          if (refreshVersionRef.current !== requestRefreshVersion) {
+            // The refresh brought page 1, so paging continues from there.
+            lastRequestRef.current = { key: requestKey, page: 1 };
             return;
           }
           if (isRelatedSearch) {
@@ -354,6 +363,7 @@ export function useMessageData({
       if (messageMutationVersionRef.current !== requestMutationVersion) {
         return false;
       }
+      refreshVersionRef.current += 1;
       setMessages((prev) => {
         logListReplacement("refreshMailboxData", prev, nextMessages);
         return nextMessages;

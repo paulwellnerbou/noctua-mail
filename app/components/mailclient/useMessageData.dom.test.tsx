@@ -216,4 +216,59 @@ describe("useMessageData day change", () => {
     expect(urls).toHaveLength(3);
     expect(result.current.messages[0].groupKey).toBe("Yesterday");
   });
+
+  it("drops a page requested while the refresh after midnight replaces the list", async () => {
+    const calls: Array<{ day?: string; page: string | null; respond: () => void }> = [];
+    const apiFetch = (input: RequestInfo | URL) =>
+      new Promise<Response>((resolve) => {
+        const url = String(input);
+        const page = new URLSearchParams(url.split("?")[1]).get("page");
+        const day = requestedDay(url);
+        const groupKey = day === dayStart(19) ? "Today" : "Yesterday";
+        calls.push({
+          day,
+          page,
+          respond: () =>
+            resolve(
+              Response.json({
+                items: [{ id: `m-${page}`, accountId: "acc-1", groupKey }],
+                groups: [{ key: groupKey, label: groupKey, count: 2 }],
+                hasMore: page === "1",
+                total: 2
+              })
+            )
+        });
+      });
+    const listed = () => result.current.messages.map(({ id, groupKey }) => [id, groupKey]);
+    const { result } = renderMessageData(apiFetch, []);
+    calls[0].respond();
+    await settle();
+
+    await advance(2 * 60_000);
+    act(() => result.current.setMessagesPage(2));
+    await settle();
+    expect(calls.map(({ day, page }) => [day, page])).toEqual([
+      [dayStart(19), "1"],
+      [dayStart(20), "1"],
+      [dayStart(19), "2"]
+    ]);
+
+    calls[1].respond();
+    await settle();
+    calls[2].respond();
+    await settle();
+    expect(listed()).toEqual([["m-1", "Yesterday"]]);
+    expect(result.current.hasMoreMessages).toBe(true);
+    expect(calls).toHaveLength(3);
+
+    act(() => result.current.setMessagesPage(2));
+    await settle();
+    expect(calls[3].day).toBe(dayStart(20));
+    calls[3].respond();
+    await settle();
+    expect(listed()).toEqual([
+      ["m-1", "Yesterday"],
+      ["m-2", "Yesterday"]
+    ]);
+  });
 });
