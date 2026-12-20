@@ -32,8 +32,10 @@ import {
   buildInviteDeckGroupKeyFromBounds,
   buildTimeGroupKey,
   EVENT_GROUP_BY,
+  getLocalDayStarts,
   INVITE_DECK_GROUP_BY,
-  sortGroupsForGroupBy
+  sortGroupsForGroupBy,
+  type DayStarts
 } from "../../messageGrouping";
 import type { MessageListSortBy } from "../../messageListSort";
 import {
@@ -63,10 +65,6 @@ import {
 } from "./_shared";
 
 export type GroupMeta = { key: string; label: string; count: number };
-
-function buildGroupKey(message: Message, groupBy: string, dateValueOverride?: number) {
-  return buildMessageGroupKey(message, groupBy, dateValueOverride);
-}
 
 function buildGroupLabel(key: string, groupBy: string) {
   if (groupBy === "none") return "All";
@@ -401,9 +399,10 @@ async function getInviteDeckGroupSummary(params: {
   accountId: string;
   where: string;
   args: any[];
+  dayStarts?: DayStarts;
   nowMs?: number;
 }) {
-  const { db, accountId, where, args, nowMs = Date.now() } = params;
+  const { db, accountId, where, args, dayStarts, nowMs = Date.now() } = params;
   const rows = db
     .prepare(
       `
@@ -430,7 +429,7 @@ async function getInviteDeckGroupSummary(params: {
   const counts = normalizedRows.reduce((acc, row) => {
     const key =
       groupsByMessageId.get(row.id) ??
-      buildTimeGroupKey(row.dateValue, INVITE_DECK_GROUP_BY, nowMs);
+      buildTimeGroupKey(row.dateValue, INVITE_DECK_GROUP_BY, dayStarts);
     acc.set(key, (acc.get(key) ?? 0) + 1);
     return acc;
   }, new Map<string, number>());
@@ -991,6 +990,7 @@ async function getGroupCounts(params: {
   folderId?: string | null;
   query?: string | null;
   groupBy: string;
+  dayStarts?: DayStarts;
   fields?: string[] | null;
   badges?: string[] | null;
   attachmentsOnly?: boolean;
@@ -1004,6 +1004,7 @@ async function getGroupCounts(params: {
     folderId,
     query,
     groupBy,
+    dayStarts = getLocalDayStarts(),
     fields,
     badges,
     attachmentsOnly,
@@ -1102,13 +1103,12 @@ async function getGroupCounts(params: {
         db,
         accountId,
         where,
-        args
+        args,
+        dayStarts
       });
       return inviteDeckSummary.groups;
     }
 
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const sql =
       `
         SELECT
@@ -1125,7 +1125,12 @@ async function getGroupCounts(params: {
       `;
     const rows = db
       .prepare(sql)
-      .all(todayStart, todayStart - 24 * 60 * 60 * 1000, todayStart - 7 * 24 * 60 * 60 * 1000, ...args) as Array<{ key: string; count: number }>;
+      .all(
+        dayStarts.today,
+        dayStarts.yesterday,
+        dayStarts.weekAgo,
+        ...args
+      ) as Array<{ key: string; count: number }>;
     return groupsFromRows(sortGroupsForGroupBy(rows, groupBy), groupBy);
   }
 
@@ -1353,9 +1358,17 @@ async function getThreadGroupCounts(params: {
   where: string;
   args: any[];
   groupBy: string;
+  dayStarts?: DayStarts;
   threadDateColumn: string;
 }) {
-  const { db, where, args, groupBy, threadDateColumn } = params;
+  const {
+    db,
+    where,
+    args,
+    groupBy,
+    dayStarts = getLocalDayStarts(),
+    threadDateColumn
+  } = params;
   const joinFrom = `
     FROM messages m
     JOIN threads t
@@ -1364,8 +1377,6 @@ async function getThreadGroupCounts(params: {
   `;
 
   if (groupBy === "date") {
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const rows = db
       .prepare(
         `
@@ -1383,9 +1394,9 @@ async function getThreadGroupCounts(params: {
       `
       )
       .all(
-        todayStart,
-        todayStart - 24 * 60 * 60 * 1000,
-        todayStart - 7 * 24 * 60 * 60 * 1000,
+        dayStarts.today,
+        dayStarts.yesterday,
+        dayStarts.weekAgo,
         ...args
       ) as Array<{ key: string; count: number }>;
     return groupsFromRows(sortGroupsForGroupBy(rows, groupBy), groupBy);
@@ -1432,6 +1443,7 @@ export async function listRelatedMessages(params: {
   page: number;
   pageSize: number;
   groupBy?: string;
+  dayStarts?: DayStarts;
   badges?: string[] | null;
   attachmentsOnly?: boolean;
   excludedFolderIds?: string[] | null;
@@ -1442,6 +1454,7 @@ export async function listRelatedMessages(params: {
     page,
     pageSize,
     groupBy = "date",
+    dayStarts,
     badges,
     attachmentsOnly,
     excludedFolderIds
@@ -1792,7 +1805,7 @@ export async function listRelatedMessages(params: {
     message.groupKey =
       eventGroupsByMessageId.get(message.id)?.key ??
       inviteDeckGroupsByMessageId.get(message.id) ??
-      buildGroupKey(message, groupBy);
+      buildMessageGroupKey(message, groupBy, undefined, dayStarts);
     return message;
   });
 
@@ -1814,7 +1827,7 @@ export async function listRelatedMessages(params: {
       body: ""
     } as Message;
     const eventGroup = eventGroupsByMessageId.get(message.id);
-    const key = eventGroup?.key ?? inviteDeckGroupsByMessageId.get(message.id) ?? buildGroupKey(message, groupBy);
+    const key = eventGroup?.key ?? inviteDeckGroupsByMessageId.get(message.id) ?? buildMessageGroupKey(message, groupBy, undefined, dayStarts);
     if (eventGroup?.label) {
       groupLabels.set(key, eventGroup.label);
     }
@@ -1867,6 +1880,7 @@ export async function listMessages(params: {
   pageSize: number;
   query?: string | null;
   groupBy?: string;
+  dayStarts?: DayStarts;
   fields?: string[] | null;
   badges?: string[] | null;
   attachmentsOnly?: boolean;
@@ -1883,6 +1897,7 @@ export async function listMessages(params: {
     pageSize,
     query,
     groupBy = "date",
+    dayStarts,
     fields,
     badges,
     attachmentsOnly,
@@ -2052,7 +2067,8 @@ export async function listMessages(params: {
           db,
           accountId,
           where,
-          args
+          args,
+          dayStarts
         })
       : null;
   const eventGroupsByMessageId =
@@ -2125,7 +2141,7 @@ export async function listMessages(params: {
     message.groupKey =
       eventGroupsByMessageId.get(message.id)?.key ??
       inviteDeckGroupsByMessageId.get(message.id) ??
-      buildGroupKey(message, groupBy);
+      buildMessageGroupKey(message, groupBy, undefined, dayStarts);
     return message;
   });
 
@@ -2138,6 +2154,7 @@ export async function listMessages(params: {
           folderId,
           query: query ?? undefined,
           groupBy,
+          dayStarts,
           fields,
           badges,
           attachmentsOnly,
@@ -2171,6 +2188,7 @@ export async function listThreads(params: {
   pageSize: number;
   query?: string | null;
   groupBy?: string;
+  dayStarts?: DayStarts;
   threadDateSource?: ThreadDateSource;
   fields?: string[] | null;
   badges?: string[] | null;
@@ -2187,6 +2205,7 @@ export async function listThreads(params: {
     pageSize,
     query,
     groupBy = "date",
+    dayStarts,
     threadDateSource = DEFAULT_THREAD_DATE_SOURCE,
     fields,
     badges,
@@ -2319,7 +2338,8 @@ export async function listThreads(params: {
           db,
           accountId,
           where,
-          args
+          args,
+          dayStarts
         })
       : null;
 
@@ -2652,10 +2672,11 @@ export async function listThreads(params: {
     message.groupKey =
       eventGroupsByMessageId.get(message.id)?.key ??
       inviteDeckThreadGroupsByMessageId.get(message.id) ??
-      buildGroupKey(
+      buildMessageGroupKey(
         message,
         groupBy,
-        isThreadDateSensitiveGroupBy(groupBy) ? threadDateValue : undefined
+        isThreadDateSensitiveGroupBy(groupBy) ? threadDateValue : undefined,
+        dayStarts
       );
     return message;
   });
@@ -2671,6 +2692,7 @@ export async function listThreads(params: {
             where,
             args,
             groupBy,
+            dayStarts,
             threadDateColumn
           })
         : getGroupCounts({
@@ -2678,6 +2700,7 @@ export async function listThreads(params: {
             folderId,
             query: query ?? undefined,
             groupBy,
+            dayStarts,
             fields,
             badges,
             attachmentsOnly,
@@ -2696,6 +2719,7 @@ export async function listThreadMessages(params: {
   threadIds: string[];
   messageIds?: string[];
   groupBy?: string;
+  dayStarts?: DayStarts;
   threadDateSource?: ThreadDateSource;
 }) {
   const {
@@ -2703,6 +2727,7 @@ export async function listThreadMessages(params: {
     threadIds,
     messageIds = [],
     groupBy = "date",
+    dayStarts,
     threadDateSource = DEFAULT_THREAD_DATE_SOURCE
   } = params;
   const uniqueThreads = Array.from(
@@ -2870,10 +2895,11 @@ export async function listThreadMessages(params: {
     message.groupKey =
       eventGroupsByMessageId.get(message.id)?.key ??
       inviteDeckThreadMessageGroupsByMessageId.get(message.id) ??
-      buildGroupKey(
+      buildMessageGroupKey(
         message,
         groupBy,
-        isThreadDateSensitiveGroupBy(groupBy) ? threadDateValue : undefined
+        isThreadDateSensitiveGroupBy(groupBy) ? threadDateValue : undefined,
+        dayStarts
       );
     return message;
   });

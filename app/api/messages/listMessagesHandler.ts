@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { enrichMessagesWithThreadTopics } from "@/app/api/_helpers/enrichMessagesWithThreadTopics";
 import { rejectOverlongSearchQuery } from "@/app/api/_helpers/searchQueryLength";
 import { ensureMessageSourceSizes, listMessages } from "@/lib/db";
+import { parseDayStarts } from "@/lib/messageGrouping";
 import { normalizeMessageListSortBy } from "@/lib/messageListSort";
 import { requireSessionAccountOr403, requireSessionOr401 } from "@/lib/auth";
 
@@ -36,6 +37,7 @@ export async function handleListMessagesRequest(
   const page = Math.max(1, Number(searchParams.get("page") ?? 1) || 1);
   const pageSize = Math.max(1, Math.min(1000, Number(searchParams.get("pageSize") ?? 200) || 200));
   const groupBy = searchParams.get("groupBy") ?? "date";
+  const dayStarts = parseDayStarts(searchParams.get("dayStarts"));
   const sortBy = normalizeMessageListSortBy(searchParams.get("sortBy"));
   if (!accountId) {
     return NextResponse.json({ ok: false, message: "Missing accountId" }, { status: 400 });
@@ -59,6 +61,7 @@ export async function handleListMessagesRequest(
     pageSize,
     query,
     groupBy,
+    dayStarts,
     fields,
     badges,
     attachmentsOnly,

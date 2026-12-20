@@ -11,6 +11,7 @@ const baseOpts: BuildMessageListQueryUrlOptions = {
   accountId: "acc-1",
   page: 1,
   groupBy: "date",
+  todayStartMs: new Date(2026, 1, 25).getTime(),
   searchScope: "folder",
   activeFolderId: "folder-inbox",
   currentSearchExcludedFolderIds: [],
@@ -188,6 +189,18 @@ describe("buildMessageListQueryUrl — search badges", () => {
     const params = parseQuery(url);
     expect(params.attachments).toBeUndefined();
     expect(params.badges).toBeUndefined();
+  });
+});
+
+describe("buildMessageListQueryUrl — current day", () => {
+  test("is sent only for groupings relative to today", () => {
+    const dayStartsFor = (groupBy: string) =>
+      parseQuery(buildMessageListQueryUrl({ ...baseOpts, groupBy })).dayStarts;
+    const expected = [25, 24, 18].map((day) => new Date(2026, 1, day).getTime()).join(",");
+    expect(dayStartsFor("date")).toBe(expected);
+    expect(dayStartsFor(INVITE_DECK_GROUP_BY)).toBe(expected);
+    expect(dayStartsFor("week")).toBeUndefined();
+    expect(dayStartsFor("sender")).toBeUndefined();
   });
 });
 

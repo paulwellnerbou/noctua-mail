@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import type { AccountDateFormat, CalendarEvent, Folder } from "@/lib/data";
 import { formatAccountMediumDateTime } from "@/lib/dateFormatting";
+import { useMinuteTick } from "@/lib/ui/minuteTick";
 import type { CalendarReminder } from "../utils/calendarReminders";
 import type { ExceptionEntry, SyncJobProgress } from "../types";
 import {
@@ -80,23 +81,7 @@ export default function BottomStatusBar({
     [currentTimeMs, accountDateFormat]
   );
 
-  useEffect(() => {
-    let intervalId: number | null = null;
-    const tick = () => {
-      setCurrentTimeMs(Date.now());
-    };
-    tick();
-    const timeoutId = window.setTimeout(() => {
-      tick();
-      intervalId = window.setInterval(tick, 60_000);
-    }, 60_000 - (Date.now() % 60_000));
-    return () => {
-      window.clearTimeout(timeoutId);
-      if (intervalId !== null) {
-        window.clearInterval(intervalId);
-      }
-    };
-  }, []);
+  useMinuteTick(() => setCurrentTimeMs(Date.now()));
 
   const handleProcessPanelOpenChange = (open: boolean) => {
     setOpenPanel((current) => (open ? "process" : current === "process" ? null : current));
