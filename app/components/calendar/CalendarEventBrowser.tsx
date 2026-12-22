@@ -141,14 +141,21 @@ export default function CalendarEventBrowser({
       setCreateDialog({ open: false });
       dispatchCalendarEventsUpdatedEvent();
       dispatchCalendarRemindersUpdatedEvent();
+      // An event of an account that is not shown does not appear in the
+      // calendar, so the notice says where it went.
+      const hiddenAccount = visibleAccounts.some((account) => account.id === event.accountId)
+        ? undefined
+        : accounts.find((account) => account.id === event.accountId);
       pushNotice({
         type: "success",
-        title: "Event created.",
+        title: hiddenAccount
+          ? `Event created in ${calendarAccountLabel(hiddenAccount)}.`
+          : "Event created.",
         description: event.summary,
         durationMs: NOTICE_TIMEOUTS.success
       });
     },
-    [pushNotice]
+    [accounts, visibleAccounts, pushNotice]
   );
 
   const handleEventClick = async (
@@ -319,7 +326,7 @@ export default function CalendarEventBrowser({
       <EventDialog
         open={createDialog.open}
         accountId={accountId}
-        accounts={visibleAccounts}
+        accounts={accounts}
         defaultStart={createDialog.defaultStart}
         defaultEnd={createDialog.defaultEnd}
         defaultAllDay={createDialog.defaultAllDay}
