@@ -7,6 +7,7 @@ import { CalendarDays, ExternalLink, PanelRight, X } from "lucide-react";
 import { openDetachedWindow } from "@/lib/ui/openDetachedWindow";
 import { formatCalendarPageTitle } from "@/lib/appBranding";
 import CalendarEventBrowser from "./CalendarEventBrowser";
+import type { CalendarAccount } from "./calendarAccounts";
 import CalendarDropOverlay from "./CalendarDropOverlay";
 import { useCalendarIcsDrop } from "./useCalendarIcsDrop";
 import styles from "./CalendarPopover.module.css";
@@ -23,12 +24,13 @@ import TooltipIconButton from "@/app/components/TooltipIconButton";
 type Props = {
   open: boolean;
   accountId: string;
+  accounts: CalendarAccount[];
   firstDay?: 0 | 1;
   onOpenChange: (open: boolean) => void;
   onOpenSidebar: () => void;
   triggerLabel: string;
-  onOpenMessage?: (messageId: string) => void;
-  onFindRelatedByInviteUid?: (uid: string) => void;
+  onOpenMessage?: (messageId: string, accountId: string) => void;
+  onFindRelatedByInviteUid?: (uid: string, accountId: string) => void;
 };
 
 type Position = { x: number; y: number };
@@ -94,6 +96,7 @@ function unlockBody(token: BodyLockToken) {
 export default function CalendarPopover({
   open,
   accountId,
+  accounts,
   firstDay,
   onOpenChange,
   onOpenSidebar,
@@ -299,13 +302,14 @@ export default function CalendarPopover({
       <div className={styles.body}>
         <CalendarEventBrowser
           accountId={accountId}
+          accounts={accounts}
           firstDay={firstDay}
-          onOpenMessage={onOpenMessage ? (id) => {
-            onOpenMessage(id);
+          onOpenMessage={onOpenMessage ? (id, eventAccountId) => {
+            onOpenMessage(id, eventAccountId);
             onOpenChange(false);
           } : undefined}
-          onFindRelatedByInviteUid={onFindRelatedByInviteUid ? (uid) => {
-            onFindRelatedByInviteUid(uid);
+          onFindRelatedByInviteUid={onFindRelatedByInviteUid ? (uid, eventAccountId) => {
+            onFindRelatedByInviteUid(uid, eventAccountId);
             onOpenChange(false);
           } : undefined}
         />

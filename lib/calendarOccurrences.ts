@@ -16,7 +16,7 @@ function buildOccurrenceEndAtMs(event: Pick<CalendarEvent, "startAtMs" | "endAtM
     return undefined;
   }
   const durationMs = event.endAtMs - event.startAtMs;
-  if (!Number.isFinite(durationMs) || durationMs <= 0) {
+  if (!Number.isFinite(durationMs) || durationMs < 0) {
     return undefined;
   }
   return occurrenceStartAtMs + durationMs;

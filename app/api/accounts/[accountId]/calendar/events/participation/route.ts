@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   getAccountIdFromParams,
-  requireAccountContext,
+  requireOwnedAccountContext,
   type AccountRouteParams
 } from "@/app/api/_helpers/accountContext";
 import { resolveCalendarParticipation } from "@/lib/db";
@@ -15,7 +15,7 @@ export async function GET(request: Request, { params }: AccountRouteParams) {
   if (!accountId || !eventId) {
     return NextResponse.json({ ok: false, message: "Missing accountId or eventId" }, { status: 400 });
   }
-  const accountContext = await requireAccountContext(request, accountId, {
+  const accountContext = await requireOwnedAccountContext(request, accountId, {
     missingAccountMessage: "Missing accountId"
   });
   if (accountContext instanceof NextResponse) return accountContext;

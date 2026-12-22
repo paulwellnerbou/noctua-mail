@@ -7,7 +7,7 @@ import {
 } from "@/lib/db";
 import {
   getAccountIdFromParams,
-  requireAccountContext,
+  requireOwnedAccountContext,
   type AccountRouteParams
 } from "@/app/api/_helpers/accountContext";
 import type { CalendarEvent, CalendarEventSourceType } from "@/lib/data";
@@ -28,7 +28,7 @@ export async function GET(request: Request, { params }: AccountRouteParams) {
   if (!eventUid && (!Number.isFinite(startMs) || !Number.isFinite(endMs))) {
     return NextResponse.json({ ok: false, message: "Missing or invalid startMs/endMs" }, { status: 400 });
   }
-  const accountContext = await requireAccountContext(request, accountId, {
+  const accountContext = await requireOwnedAccountContext(request, accountId, {
     missingAccountMessage: "Missing accountId"
   });
   if (accountContext instanceof NextResponse) return accountContext;
@@ -53,7 +53,7 @@ export async function POST(request: Request, { params }: AccountRouteParams) {
   if (!accountId) {
     return NextResponse.json({ ok: false, message: "Missing accountId" }, { status: 400 });
   }
-  const accountContext = await requireAccountContext(request, accountId, {
+  const accountContext = await requireOwnedAccountContext(request, accountId, {
     missingAccountMessage: "Missing accountId"
   });
   if (accountContext instanceof NextResponse) return accountContext;
@@ -141,7 +141,7 @@ export async function DELETE(request: Request, { params }: AccountRouteParams) {
   if (!accountId || !eventId) {
     return NextResponse.json({ ok: false, message: "Missing accountId or eventId" }, { status: 400 });
   }
-  const accountContext = await requireAccountContext(request, accountId, {
+  const accountContext = await requireOwnedAccountContext(request, accountId, {
     missingAccountMessage: "Missing accountId"
   });
   if (accountContext instanceof NextResponse) return accountContext;

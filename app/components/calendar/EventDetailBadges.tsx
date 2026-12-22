@@ -25,6 +25,7 @@ export type EventDetailBadgesProps = {
   participationColor: "green" | "red" | "orange" | "gray";
   sourceType?: string;
   inviteScopeLabel?: string;
+  accountLabel?: string;
 };
 
 /**
@@ -37,12 +38,20 @@ export default function EventDetailBadges({
   currentMyPartstat,
   participationColor,
   sourceType,
-  inviteScopeLabel
+  inviteScopeLabel,
+  accountLabel
 }: EventDetailBadgesProps) {
-  if (!status && !currentMyPartstat && !sourceType && !inviteScopeLabel) return null;
+  if (!status && !currentMyPartstat && !sourceType && !inviteScopeLabel && !accountLabel) {
+    return null;
+  }
 
   return (
     <div className={styles.badges}>
+      {accountLabel && (
+        <Badge size="1" color="gray" variant="soft">
+          {accountLabel}
+        </Badge>
+      )}
       {inviteScopeLabel && (
         <Badge size="1" color="gray" variant="soft">
           {inviteScopeLabel}

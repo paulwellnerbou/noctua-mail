@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   getAccountIdFromParams,
-  requireAccountContext,
+  requireOwnedAccountContext,
   type AccountRouteParams
 } from "@/app/api/_helpers/accountContext";
 import {
@@ -107,7 +107,7 @@ export async function POST(request: Request, { params }: Params) {
   if (resolution !== "local" && resolution !== "remote") {
     return NextResponse.json({ ok: false, message: "Invalid resolution" }, { status: 400 });
   }
-  const accountContext = await requireAccountContext(request, accountId, {
+  const accountContext = await requireOwnedAccountContext(request, accountId, {
     missingAccountMessage: "Missing accountId"
   });
   if (accountContext instanceof NextResponse) return accountContext;

@@ -81,6 +81,8 @@ export type EventDetailViewProps = {
   responseOccurrenceLabel?: string;
   forceOccurrenceResponse?: boolean;
   inviteScopeLabel?: string;
+  /** Names the account where the calendar shows more than one. */
+  accountLabel?: string;
   showEmailSnapshot?: boolean;
   inviteProcessing?: {
     actionType: CalendarInviteActionType;
@@ -137,6 +139,7 @@ export default function EventDetailView({
   responseOccurrenceLabel = "This occurrence",
   forceOccurrenceResponse = false,
   inviteScopeLabel,
+  accountLabel,
   showEmailSnapshot = true,
   inviteProcessing
 }: EventDetailViewProps) {
@@ -302,6 +305,7 @@ export default function EventDetailView({
         participationColor={currentParticipationColor}
         sourceType={sourceType}
         inviteScopeLabel={inviteScopeLabel}
+        accountLabel={accountLabel}
       />
 
       {currentMyPartstat && (canChooseOccurrenceScope || forceOccurrenceResponse) && !hasOccurrenceCancellationAction && (

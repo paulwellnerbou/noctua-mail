@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, Dialog, Flex, Text, TextArea, TextField } from "@radix-ui/themes";
+import { Button, Dialog, Flex, Select, Text, TextArea, TextField } from "@radix-ui/themes";
 import { Trash2 } from "lucide-react";
 import {
   buildAccountCalendarEventPath,
@@ -20,10 +20,13 @@ import {
 } from "@/lib/composeInvite";
 import DialogTitleBar from "@/app/components/mailclient/message/DialogTitleBar";
 import CalendarEventScheduleFields from "./CalendarEventScheduleFields";
+import { calendarAccountLabel, type CalendarAccount } from "./calendarAccounts";
 
 type Props = {
   open: boolean;
   accountId: string;
+  /** Accounts a new event can be created in; `accountId` is preselected. */
+  accounts?: CalendarAccount[];
   event?: Partial<CalendarEvent>;
   defaultStart?: Date;
   defaultEnd?: Date;
@@ -36,6 +39,7 @@ type Props = {
 export default function EventDialog({
   open,
   accountId,
+  accounts = [],
   event,
   defaultStart,
   defaultEnd,
@@ -45,6 +49,7 @@ export default function EventDialog({
   onDeleted
 }: Props) {
   const isEditing = Boolean(event?.id);
+  const [targetAccountId, setTargetAccountId] = useState(accountId);
   const [summary, setSummary] = useState("");
   const [description, setDescription] = useState("");
   const [location, setLocation] = useState("");
@@ -63,6 +68,7 @@ export default function EventDialog({
     const isAllDay = defaultAllDay ?? false;
     // Form fields are seeded from the event each time the dialog opens.
     // eslint-disable-next-line react-hooks/set-state-in-effect
+    setTargetAccountId(accountId);
     setSummary(event?.summary ?? "");
     setDescription(event?.description ?? "");
     setLocation(event?.location ?? "");
@@ -80,7 +86,7 @@ export default function EventDialog({
       setStartValue(isAllDay ? msToDateLocal(now.getTime()) : msToDateTimeLocal(now.getTime()));
       setEndValue(isAllDay ? msToDateLocal(end.getTime()) : msToDateTimeLocal(end.getTime()));
     }
-  }, [open, event, defaultStart, defaultEnd, defaultAllDay]);
+  }, [open, accountId, event, defaultStart, defaultEnd, defaultAllDay]);
 
   const handleSave = async () => {
     if (!summary.trim()) {
@@ -100,7 +106,7 @@ export default function EventDialog({
     try {
       const url = isEditing
         ? buildAccountCalendarEventPath(accountId, event!.id!)
-        : buildAccountCalendarEventsPath(accountId);
+        : buildAccountCalendarEventsPath(targetAccountId);
       const method = isEditing ? "PUT" : "POST";
       const body = {
         id: event?.id,
@@ -173,6 +179,26 @@ export default function EventDialog({
               autoFocus
             />
           </Flex>
+
+          {!isEditing && accounts.length > 1 && (
+            <Flex direction="column" gap="1">
+              <Text size="1" color="gray">Account</Text>
+              <Select.Root
+                value={targetAccountId}
+                onValueChange={setTargetAccountId}
+                disabled={saving}
+              >
+                <Select.Trigger aria-label="Account" style={{ width: "100%" }} />
+                <Select.Content position="popper">
+                  {accounts.map((account) => (
+                    <Select.Item key={account.id} value={account.id}>
+                      {calendarAccountLabel(account)}
+                    </Select.Item>
+                  ))}
+                </Select.Content>
+              </Select.Root>
+            </Flex>
+          )}
 
           <CalendarEventScheduleFields
             startValue={startValue}

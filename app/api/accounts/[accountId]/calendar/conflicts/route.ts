@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   getAccountIdFromParams,
-  requireAccountContext,
+  requireOwnedAccountContext,
   type AccountRouteParams
 } from "@/app/api/_helpers/accountContext";
 import { listUnresolvedCalendarEventConflicts } from "@/lib/db";
@@ -17,7 +17,7 @@ import { resolveAccountCalendarTimeZone } from "@/lib/accountSettings";
  */
 export async function GET(request: Request, { params }: AccountRouteParams) {
   const accountId = await getAccountIdFromParams(params);
-  const accountContext = await requireAccountContext(request, accountId, {
+  const accountContext = await requireOwnedAccountContext(request, accountId, {
     missingAccountMessage: "Missing accountId"
   });
   if (accountContext instanceof NextResponse) return accountContext;

@@ -58,6 +58,26 @@ describe("calendar occurrence expansion", () => {
       Date.UTC(2026, 3, 8, 14, 15, 0)
     ]);
   });
+
+  test("ends every occurrence of a zero-length event on its own day", () => {
+    const day = Date.UTC(2026, 2, 6);
+    const occurrences = expandCalendarEventForRange(
+      buildEvent({
+        startAtMs: day,
+        endAtMs: day,
+        allDay: true,
+        startTimezone: undefined,
+        recurrenceRule: "FREQ=WEEKLY"
+      }),
+      day,
+      Date.UTC(2026, 2, 14)
+    );
+
+    expect(occurrences.map((item) => [item.displayStartAtMs, item.displayEndAtMs])).toEqual([
+      [day, day],
+      [Date.UTC(2026, 2, 13), Date.UTC(2026, 2, 13)]
+    ]);
+  });
 });
 
 describe("calendar reminder dedupe", () => {
