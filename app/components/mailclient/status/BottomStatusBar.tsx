@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import type { AccountDateFormat, CalendarEvent, Folder } from "@/lib/data";
+import type { Account, AccountDateFormat, CalendarEvent, Folder } from "@/lib/data";
 import { formatAccountMediumDateTime } from "@/lib/dateFormatting";
 import { useMinuteTick } from "@/lib/ui/minuteTick";
 import type { CalendarReminder } from "../utils/calendarReminders";
@@ -26,6 +26,7 @@ type BottomStatusBarProps = {
   accountFolders: Folder[];
   mailCheckMode: "idle" | "polling";
   activeAccountId: string;
+  accounts: Account[];
   pendingCalendarReminders: CalendarReminder[];
   upcomingEvents: CalendarEvent[];
   onRefreshPendingReminders: () => Promise<void>;
@@ -38,8 +39,8 @@ type BottomStatusBarProps = {
   formatRelativeTime: (timestamp?: number | null) => string;
   onReloginAccount?: (entry: ExceptionEntry) => void;
   onOpenCalendarSidebar: () => void;
-  onOpenCalendarMessage?: (messageId: string) => void;
-  onFindRelatedCalendarInviteUid?: (uid: string) => void;
+  onOpenCalendarMessage?: (messageId: string, accountId: string) => void;
+  onFindRelatedCalendarInviteUid?: (uid: string, accountId: string) => void;
   calendarFirstDay?: 0 | 1;
   accountDateFormat?: AccountDateFormat;
 };
@@ -53,6 +54,7 @@ export default function BottomStatusBar({
   accountFolders,
   mailCheckMode,
   activeAccountId,
+  accounts,
   pendingCalendarReminders,
   upcomingEvents,
   onRefreshPendingReminders,
@@ -122,6 +124,7 @@ export default function BottomStatusBar({
       <CalendarPopover
         open={calendarPanelOpen}
         accountId={activeAccountId}
+        accounts={accounts}
         firstDay={calendarFirstDay}
         onOpenChange={handleCalendarPanelOpenChange}
         onOpenSidebar={onOpenCalendarSidebar}

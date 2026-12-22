@@ -12,6 +12,7 @@ type Props = {
   event: CalendarEvent | CalendarReminder;
   kind: "event" | "reminder";
   accountId: string;
+  accountLabel?: string;
   occurrenceStartAtMs?: number;
   onBack: () => void;
   onOpenMessage?: (messageId: string) => void;
@@ -36,6 +37,7 @@ export default function EventDetailPanel({
   event,
   kind,
   accountId,
+  accountLabel,
   occurrenceStartAtMs,
   onBack,
   onOpenMessage,
@@ -98,6 +100,7 @@ export default function EventDetailPanel({
       <div className={styles.body}>
         <EventDetailView
           accountId={accountId}
+          accountLabel={accountLabel}
           eventUid={calEv?.eventUid ?? reminder?.eventUid}
           title={calEv ? calEv.summary : (reminder?.eventTitle ?? "")}
           startMs={startMs}

@@ -18,9 +18,11 @@ function CalendarWindowContent() {
   const accountId = searchParams.get("accountId") ?? "";
   const { dropProps, isDragOver, status, resetStatus } = useCalendarIcsDrop({ accountId });
   const [dateFormat, setDateFormat] = useState<AccountDateFormat | undefined>();
-  const [accountEmail, setAccountEmail] = useState("");
+  const [accounts, setAccounts] = useState<Account[]>([]);
 
-  useWindowTitle(formatCalendarPageTitle(accountEmail));
+  useWindowTitle(
+    formatCalendarPageTitle(accounts.find((account) => account.id === accountId)?.email)
+  );
 
   useEffect(() => {
     if (!accountId) return;
@@ -30,7 +32,7 @@ function CalendarWindowContent() {
       .then((body: { accounts?: Account[] } | null) => {
         if (cancelled || !body?.accounts) return;
         const account = body.accounts.find((a) => a.id === accountId);
-        setAccountEmail(account?.email ?? "");
+        setAccounts(body.accounts);
         setDateFormat(
           normalizeAccountDateFormat(account?.settings?.appearance?.dateFormat)
         );
@@ -55,7 +57,7 @@ function CalendarWindowContent() {
     <AccountDateFormatProvider value={dateFormat}>
       <div className={styles.page}>
         <div className={styles.detailContainer} {...dropProps}>
-          <CalendarEventBrowser accountId={accountId} showDownloadNotices />
+          <CalendarEventBrowser accountId={accountId} accounts={accounts} showDownloadNotices />
           <CalendarDropOverlay isDragOver={isDragOver} status={status} onResetStatus={resetStatus} />
         </div>
       </div>

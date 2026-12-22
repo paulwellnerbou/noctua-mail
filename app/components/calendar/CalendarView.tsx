@@ -11,8 +11,7 @@ import type {
   DayCellInfo,
   EventClickInfo,
   EventDisplayInfo,
-  EventInput,
-  MountInfo
+  EventInput
 } from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/react/daygrid";
 import timeGridPlugin from "@fullcalendar/react/timegrid";
@@ -25,16 +24,13 @@ import { formatCalendarEventRange } from "@/lib/calendar";
 import type { AccountDateFormat, CalendarEvent } from "@/lib/data";
 import type { CalendarReminder } from "@/lib/data";
 import { useAccountDateFormat } from "@/app/components/AccountDateFormatContext";
-import {
-  buildAccountCalendarEventsPath,
-  buildAccountRemindersPath
-} from "@/lib/accountApiPaths";
-import {
-  expandCalendarEventForRange,
-  filterCalendarReminderDuplicates
-} from "@/lib/calendarOccurrences";
 import { CALENDAR_REMINDERS_UPDATED_EVENT } from "@/app/components/mailclient/utils/calendarReminders";
-import { CALENDAR_EVENTS_UPDATED_EVENT } from "./calendarEventsClient";
+import {
+  calendarAccountColorClass,
+  calendarAccountLabel,
+  type CalendarAccount
+} from "./calendarAccounts";
+import { CALENDAR_EVENTS_UPDATED_EVENT, fetchCalendarRangeEntries } from "./calendarEventsClient";
 import {
   NOW_DAY_FRACTION_PROPERTY,
   dayElapsedFraction,
@@ -43,7 +39,8 @@ import {
 import "./fullcalendar-theme.css";
 
 type Props = {
-  accountId: string;
+  /** Accounts whose events are shown; with more than one, each event is marked with its account. */
+  accounts: CalendarAccount[];
   firstDay?: 0 | 1;
   onEventClick?: (
     event: CalendarEvent | CalendarReminder,
@@ -59,7 +56,8 @@ type Props = {
 function calendarEventToFcEvent(
   ev: CalendarEvent,
   displayStartAtMs = ev.startAtMs,
-  displayEndAtMs = ev.endAtMs
+  displayEndAtMs = ev.endAtMs,
+  accountClass = ""
 ): EventInput {
   // FullCalendar's event parser discards `end <= start` and then falls
   // back to `defaultTimedEventDuration` (1h by default), so a true
@@ -73,28 +71,31 @@ function calendarEventToFcEvent(
       ? new Date(displayEndAtMs <= displayStartAtMs ? displayStartAtMs + 1 : displayEndAtMs)
       : undefined;
   return {
-    id: ev.recurrenceRule?.trim() ? `${ev.id}-${displayStartAtMs}` : ev.id,
+    id: [ev.accountId, ev.id, ev.recurrenceRule?.trim() && displayStartAtMs]
+      .filter(Boolean)
+      .join("-"),
     title: ev.summary,
     start: new Date(displayStartAtMs),
     end: fcEnd,
     allDay: ev.allDay,
     className: joinClassNames(
       `calendar-event-${ev.sourceType}`,
-      ev.myPartstat && `calendar-event-partstat-${ev.myPartstat.toLowerCase().replace(/-/g, "")}`
+      ev.myPartstat && `calendar-event-partstat-${ev.myPartstat.toLowerCase().replace(/-/g, "")}`,
+      accountClass
     ),
     extendedProps: { kind: "event", data: ev, displayStartAtMs, displayEndAtMs }
   };
 }
 
-function reminderToFcEvent(r: CalendarReminder): EventInput {
+function reminderToFcEvent(r: CalendarReminder, accountClass = ""): EventInput {
   const startMs = r.nextEventStartAtMs ?? r.eventStartAtMs;
   return {
-    id: `reminder-${r.id}`,
+    id: `reminder-${r.accountId}-${r.id}`,
     title: `🔔 ${r.eventTitle}`,
     start: new Date(startMs),
     end: r.eventEndAtMs ? new Date(startMs + (r.eventEndAtMs - r.eventStartAtMs)) : undefined,
     allDay: false,
-    className: "calendar-event-reminder",
+    className: joinClassNames("calendar-event-reminder", accountClass),
     extendedProps: { kind: "reminder", data: r }
   };
 }
@@ -150,10 +151,15 @@ function getSavedDate(): Date | undefined {
   return undefined;
 }
 
-function buildEventHoverTitle(arg: MountInfo<EventDisplayInfo>, dateFormat?: AccountDateFormat) {
+function buildEventHoverTitle(
+  arg: Pick<EventDisplayInfo, "event">,
+  accounts: CalendarAccount[],
+  dateFormat?: AccountDateFormat
+) {
   const props = arg.event.extendedProps as {
     kind: "event" | "reminder";
     data: CalendarEvent | CalendarReminder;
+    displayStartAtMs?: number;
     displayEndAtMs?: number;
   };
   const lines = [arg.event.title.trim() || "Calendar event"];
@@ -169,7 +175,10 @@ function buildEventHoverTitle(arg: MountInfo<EventDisplayInfo>, dateFormat?: Acc
 
   if (props.kind === "event") {
     const event = props.data as CalendarEvent;
-    const rangeLabel = formatCalendarEventRange(arg.event.start ?? undefined, realEnd, {
+    // FullCalendar starts all-day events at local midnight, but the formatter
+    // reads all-day dates in UTC, as they are stored.
+    const start = new Date(props.displayStartAtMs ?? event.startAtMs);
+    const rangeLabel = formatCalendarEventRange(start, realEnd, {
       allDay: event.allDay,
       startTimeZone: event.startTimezone,
       endTimeZone: event.endTimezone,
@@ -187,11 +196,16 @@ function buildEventHoverTitle(arg: MountInfo<EventDisplayInfo>, dateFormat?: Acc
     if (reminder.eventLocation?.trim()) lines.push(reminder.eventLocation.trim());
   }
 
+  if (accounts.length > 1) {
+    const account = accounts.find((item) => item.id === props.data.accountId);
+    if (account) lines.push(calendarAccountLabel(account));
+  }
+
   return lines.join("\n");
 }
 
 export default function CalendarView({
-  accountId,
+  accounts,
   firstDay = 1,
   onEventClick,
   onDateClick,
@@ -204,61 +218,41 @@ export default function CalendarView({
   const [fullCalendarEvents, setFullCalendarEvents] = useState<EventInput[]>([]);
   const fetchRangeRef = useRef<{ startMs: number; endMs: number } | null>(null);
   const fetchRequestIdRef = useRef(0);
-  const previousAccountIdRef = useRef<string | null>(null);
   const [initialView] = useState<string>(getSavedView);
   const [initialDate] = useState<Date | undefined>(getSavedDate);
   const nowFractionRef = useRef<HTMLDivElement>(null);
 
   const fetchEvents = useCallback(
     async (startMs: number, endMs: number) => {
-      if (!accountId) return;
       const requestId = fetchRequestIdRef.current + 1;
       fetchRequestIdRef.current = requestId;
-      try {
-        const params = new URLSearchParams({
-          startMs: String(startMs),
-          endMs: String(endMs)
-        });
-        const [eventsRes, remindersRes] = await Promise.all([
-          fetch(buildAccountCalendarEventsPath(accountId, params)),
-          fetch(buildAccountRemindersPath(accountId))
-        ]);
-
-        const eventsData = eventsRes.ok
-          ? ((await eventsRes.json()) as { items?: CalendarEvent[] })
-          : { items: [] };
-        const remindersData = remindersRes.ok
-          ? ((await remindersRes.json()) as { items?: CalendarReminder[] })
-          : { items: [] };
-
-        const visibleEvents = (eventsData.items ?? []).flatMap((event) =>
-          expandCalendarEventForRange(event, startMs, endMs)
-        );
-        const visibleReminders = filterCalendarReminderDuplicates(
-          remindersData.items ?? [],
-          visibleEvents
-        );
-
-        const events: EventInput[] = [
-          ...visibleEvents.map((occurrence) =>
-            calendarEventToFcEvent(
-              occurrence.event,
-              occurrence.displayStartAtMs,
-              occurrence.displayEndAtMs
-            )
-          ),
-          ...visibleReminders.map(reminderToFcEvent)
-        ];
-        if (fetchRequestIdRef.current !== requestId) {
-          return;
-        }
-        setFullCalendarEvents(events);
-      } catch (err) {
-        console.error("[CalendarView] fetch error:", err);
-      }
+      const { occurrences, reminders } = await fetchCalendarRangeEntries(
+        accounts.map((account) => account.id),
+        startMs,
+        endMs
+      );
+      if (fetchRequestIdRef.current !== requestId) return;
+      const accountClass = (accountId: string) =>
+        accounts.length > 1
+          ? joinClassNames("calendar-event-account", calendarAccountColorClass(accounts, accountId))
+          : "";
+      setFullCalendarEvents([
+        ...occurrences.map(({ event, displayStartAtMs, displayEndAtMs }) =>
+          calendarEventToFcEvent(
+            event,
+            displayStartAtMs,
+            displayEndAtMs,
+            accountClass(event.accountId)
+          )
+        ),
+        ...reminders.map((reminder) =>
+          reminderToFcEvent(reminder, accountClass(reminder.accountId))
+        )
+      ]);
     },
-    [accountId]
+    [accounts]
   );
+  const loadedWithRef = useRef(fetchEvents);
 
   const handleDatesSet = useCallback(
     (arg: DatesSetInfo) => {
@@ -297,24 +291,21 @@ export default function CalendarView({
     [onDateClick]
   );
 
-  const handleEventDidMount = useCallback(
-    (arg: MountInfo<EventDisplayInfo>) => {
-      arg.el.title = buildEventHoverTitle(arg, dateFormat);
+  const updateEventTitle = useCallback(
+    (arg: Pick<EventDisplayInfo, "event"> & { el: HTMLElement }) => {
+      arg.el.title = buildEventHoverTitle(arg, accounts, dateFormat);
     },
-    [dateFormat]
+    [accounts, dateFormat]
   );
 
-  // Refetch when accountId changes
+  // FullCalendar reports date changes only, so a change of the shown accounts
+  // reloads the current range here.
   useEffect(() => {
-    if (previousAccountIdRef.current === null) {
-      previousAccountIdRef.current = accountId;
-      return;
-    }
-    if (previousAccountIdRef.current === accountId) return;
-    previousAccountIdRef.current = accountId;
-    fetchRangeRef.current = null;
-    fetchRequestIdRef.current += 1;
-  }, [accountId]);
+    if (loadedWithRef.current === fetchEvents) return;
+    loadedWithRef.current = fetchEvents;
+    const range = fetchRangeRef.current;
+    if (range) void fetchEvents(range.startMs, range.endMs);
+  }, [fetchEvents]);
 
   // Month view has no time axis, so CSS positions the "now" line from this
   // fraction. Written straight to the DOM: re-rendering FullCalendar every
@@ -389,7 +380,9 @@ export default function CalendarView({
         buttons={
           onCreateEvent
             ? {
-                addEvent: {
+                // FullCalendar also calls the API method named like the button,
+                // so this must not be "addEvent".
+                newEvent: {
                   // The leading "＋" reads as a create affordance; `hint`
                   // supplies the title/aria-label.
                   text: "＋ Event",
@@ -401,13 +394,16 @@ export default function CalendarView({
             : undefined
         }
         headerToolbar={{
-          left: onCreateEvent ? "addEvent today" : "today",
+          left: onCreateEvent ? "newEvent today" : "today",
           center: "prev title next",
           right: "dayGridMonth,timeGridWeek,timeGridDay"
         }}
         firstDay={firstDay}
         events={fullCalendarEvents}
-        eventDidMount={handleEventDidMount}
+        eventDidMount={updateEventTitle}
+        // FullCalendar keeps an event's element when its data or the shown
+        // accounts change, so the title is brought up to date on hover.
+        eventMouseEnter={updateEventTitle}
         nowIndicator
         datesSet={handleDatesSet}
         eventClick={handleEventClick}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { CalendarRef } from "@fullcalendar/react";
 import type { CalendarEvent, CalendarReminder } from "@/lib/data";
 import dynamic from "next/dynamic";
@@ -11,10 +11,28 @@ import { dispatchCalendarRemindersUpdatedEvent } from "@/app/components/mailclie
 import { useDesktopDownloadNotices } from "@/app/components/mailclient/useDesktopDownloadNotices";
 import { useInAppNotices } from "@/app/components/mailclient/useInAppNotices";
 import { dispatchCalendarEventsUpdatedEvent, fetchCalendarEventById } from "./calendarEventsClient";
+import {
+  calendarAccountLabel,
+  resolveVisibleCalendarAccounts,
+  type CalendarAccount
+} from "./calendarAccounts";
+import CalendarAccountBar from "./CalendarAccountBar";
 import CalendarConflictBanner from "./CalendarConflictBanner";
 import EventDetailPanel from "./EventDetailPanel";
 import EventDialog from "./EventDialog";
 import type { CalendarEventDeleteAction, CalendarEventDeleteScope } from "./EventDetailView";
+import styles from "./CalendarEventBrowser.module.css";
+
+const SHOW_ALL_ACCOUNTS_KEY = "noctua:calendarShowAllAccounts";
+const NO_ACCOUNTS: CalendarAccount[] = [];
+
+function getSavedShowAllAccounts() {
+  try {
+    return localStorage.getItem(SHOW_ALL_ACCOUNTS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 const DELETE_TITLES: Record<CalendarEventDeleteScope, string> = {
   occurrence: "Occurrence removed.",
@@ -39,16 +57,19 @@ const CalendarView = dynamic(() => import("./CalendarView"), { ssr: false });
 
 type Props = {
   accountId: string;
+  /** All accounts of the user; with more than one, the calendar can show them together. */
+  accounts?: CalendarAccount[];
   firstDay?: 0 | 1;
   calendarRef?: React.RefObject<CalendarRef | null>;
-  onOpenMessage?: (messageId: string) => void;
-  onFindRelatedByInviteUid?: (uid: string) => void;
+  onOpenMessage?: (messageId: string, accountId: string) => void;
+  onFindRelatedByInviteUid?: (uid: string, accountId: string) => void;
   /** For a browser that is the whole window; embedded, the mail client reports downloads. */
   showDownloadNotices?: boolean;
 };
 
 export default function CalendarEventBrowser({
   accountId,
+  accounts = NO_ACCOUNTS,
   firstDay,
   calendarRef: externalCalendarRef,
   onOpenMessage,
@@ -57,6 +78,15 @@ export default function CalendarEventBrowser({
 }: Props) {
   const internalCalendarRef = useRef<CalendarRef>(null);
   const calendarRef = externalCalendarRef ?? internalCalendarRef;
+  const [showAllAccounts, setShowAllAccounts] = useState(getSavedShowAllAccounts);
+  const visibleAccounts = useMemo(
+    () => resolveVisibleCalendarAccounts(accounts, accountId, showAllAccounts),
+    [accounts, accountId, showAllAccounts]
+  );
+  const accountLabelFor = (id: string) => {
+    const account = visibleAccounts.length > 1 && visibleAccounts.find((item) => item.id === id);
+    return account ? calendarAccountLabel(account) : undefined;
+  };
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | CalendarReminder | null>(null);
   const [selectedKind, setSelectedKind] = useState<"event" | "reminder" | null>(null);
   const [selectedOccurrenceStartAtMs, setSelectedOccurrenceStartAtMs] = useState<number | undefined>();
@@ -64,6 +94,13 @@ export default function CalendarEventBrowser({
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
   const { inAppNotices, pushNotice, dismissNotice } = useInAppNotices();
   useDesktopDownloadNotices(pushNotice, { enabled: showDownloadNotices });
+
+  const handleShowAllAccountsChange = (next: boolean) => {
+    setShowAllAccounts(next);
+    try {
+      localStorage.setItem(SHOW_ALL_ACCOUNTS_KEY, next ? "1" : "0");
+    } catch {}
+  };
 
   // Toolbar "＋ Event": open a blank dialog (EventDialog defaults to now → +1h).
   const handleCreateEvent = useCallback(() => {
@@ -127,10 +164,12 @@ export default function CalendarEventBrowser({
     // the email snapshot. Show the event at once and swap in the full row
     // when it arrives, unless the selection has moved on or a newer copy
     // (e.g. from a response) has landed in the meantime.
-    const fullEvent = await fetchCalendarEventById(accountId, event.id);
+    const fullEvent = await fetchCalendarEventById(event.accountId, event.id);
     if (!fullEvent) return;
     setSelectedEvent((current) =>
-      current?.id === fullEvent.id && current.updatedAtMs <= fullEvent.updatedAtMs
+      current?.id === fullEvent.id &&
+      current.accountId === fullEvent.accountId &&
+      current.updatedAtMs <= fullEvent.updatedAtMs
         ? fullEvent
         : current
     );
@@ -180,7 +219,7 @@ export default function CalendarEventBrowser({
       scope: CalendarEventDeleteAction["scope"]
     ) => {
       try {
-        const response = await fetch(buildAccountCalendarEventPath(accountId, event.id), {
+        const response = await fetch(buildAccountCalendarEventPath(event.accountId, event.id), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(event)
@@ -212,7 +251,7 @@ export default function CalendarEventBrowser({
         });
       }
     },
-    [accountId, pushNotice]
+    [pushNotice]
   );
 
   const handleEventDeleted = ({ event, scope }: CalendarEventDeleteAction) => {
@@ -231,18 +270,25 @@ export default function CalendarEventBrowser({
     <EventDetailPanel
       event={selectedEvent}
       kind={selectedKind}
-      accountId={accountId}
+      accountId={selectedEvent.accountId}
+      accountLabel={accountLabelFor(selectedEvent.accountId)}
       occurrenceStartAtMs={selectedOccurrenceStartAtMs}
       onBack={handleBack}
-      onOpenMessage={onOpenMessage}
-      onFindRelatedByInviteUid={onFindRelatedByInviteUid}
+      onOpenMessage={
+        onOpenMessage ? (id) => onOpenMessage(id, selectedEvent.accountId) : undefined
+      }
+      onFindRelatedByInviteUid={
+        onFindRelatedByInviteUid
+          ? (uid) => onFindRelatedByInviteUid(uid, selectedEvent.accountId)
+          : undefined
+      }
       onEventUpdated={handleEventUpdated}
       onEventDeleted={handleEventDeleted}
       onEditEvent={handleEditEvent}
     />
   ) : (
     <CalendarView
-      accountId={accountId}
+      accounts={visibleAccounts}
       calendarRef={calendarRef}
       firstDay={firstDay}
       onEventClick={handleEventClick}
@@ -253,11 +299,27 @@ export default function CalendarEventBrowser({
 
   return (
     <>
-      <CalendarConflictBanner accountId={accountId} />
-      {content}
+      <div className={styles.root}>
+        {visibleAccounts.map((account) => (
+          <CalendarConflictBanner
+            key={account.id}
+            accountId={account.id}
+            accountLabel={accountLabelFor(account.id)}
+          />
+        ))}
+        {accounts.length > 1 && !selectedEvent && (
+          <CalendarAccountBar
+            accounts={accounts}
+            showAllAccounts={showAllAccounts}
+            onShowAllAccountsChange={handleShowAllAccountsChange}
+          />
+        )}
+        <div className={styles.content}>{content}</div>
+      </div>
       <EventDialog
         open={createDialog.open}
         accountId={accountId}
+        accounts={visibleAccounts}
         defaultStart={createDialog.defaultStart}
         defaultEnd={createDialog.defaultEnd}
         defaultAllDay={createDialog.defaultAllDay}
@@ -266,7 +328,7 @@ export default function CalendarEventBrowser({
       />
       <EventDialog
         open={Boolean(editingEvent)}
-        accountId={accountId}
+        accountId={editingEvent?.accountId ?? accountId}
         event={editingEvent ?? undefined}
         onClose={() => setEditingEvent(null)}
         onSaved={handleEventEdited}

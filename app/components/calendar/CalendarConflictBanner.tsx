@@ -12,7 +12,14 @@ import CalendarConflictDialog from "./CalendarConflictDialog";
  * Surfaces unresolved CalDAV write-back conflicts at the top of the calendar
  * pane. Hidden when there are none; clicking opens the resolution dialog.
  */
-export default function CalendarConflictBanner({ accountId }: { accountId: string }) {
+export default function CalendarConflictBanner({
+  accountId,
+  accountLabel
+}: {
+  accountId: string;
+  /** Names the account where the calendar shows more than one. */
+  accountLabel?: string;
+}) {
   const { conflicts, refresh } = useCalendarConflicts(accountId);
   const [open, setOpen] = useState(false);
   const [resolvingEventId, setResolvingEventId] = useState<string | null>(null);
@@ -63,8 +70,8 @@ export default function CalendarConflictBanner({ accountId }: { accountId: strin
           <TriangleAlert size={16} />
         </Callout.Icon>
         <Callout.Text>
-          {count === 1 ? "1 calendar event" : `${count} calendar events`} changed both here and on
-          the server. <strong>Review</strong>
+          {count === 1 ? "1 calendar event" : `${count} calendar events`}
+          {accountLabel ? ` in ${accountLabel}` : ""} changed both here and on the server. <strong>Review</strong>
         </Callout.Text>
       </Callout.Root>
       <CalendarConflictDialog

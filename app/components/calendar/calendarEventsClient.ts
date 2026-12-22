@@ -1,9 +1,66 @@
 "use client";
 
-import type { CalendarEvent } from "@/lib/data";
-import { buildAccountCalendarEventPath } from "@/lib/accountApiPaths";
+import type { CalendarEvent, CalendarReminder } from "@/lib/data";
+import {
+  buildAccountCalendarEventPath,
+  buildAccountCalendarEventsPath,
+  buildAccountRemindersPath
+} from "@/lib/accountApiPaths";
+import {
+  expandCalendarEventForRange,
+  filterCalendarReminderDuplicates,
+  type CalendarEventOccurrence
+} from "@/lib/calendarOccurrences";
 
 export const CALENDAR_EVENTS_UPDATED_EVENT = "noctua:calendar-events-updated";
+
+export type CalendarRangeEntries = {
+  occurrences: CalendarEventOccurrence[];
+  reminders: CalendarReminder[];
+};
+
+async function fetchItems<T>(path: string): Promise<T[]> {
+  const res = await fetch(path);
+  if (!res.ok) return [];
+  return ((await res.json()) as { items?: T[] }).items ?? [];
+}
+
+async function fetchAccountRangeEntries(
+  accountId: string,
+  startMs: number,
+  endMs: number
+): Promise<CalendarRangeEntries> {
+  const params = new URLSearchParams({ startMs: String(startMs), endMs: String(endMs) });
+  const [events, reminders] = await Promise.all([
+    fetchItems<CalendarEvent>(buildAccountCalendarEventsPath(accountId, params)),
+    fetchItems<CalendarReminder>(buildAccountRemindersPath(accountId))
+  ]);
+  const occurrences = events.flatMap((event) => expandCalendarEventForRange(event, startMs, endMs));
+  return { occurrences, reminders: filterCalendarReminderDuplicates(reminders, occurrences) };
+}
+
+/**
+ * Everything the calendar shows in a time range for the given accounts. An
+ * account that cannot be loaded is left out, so the others still show.
+ */
+export async function fetchCalendarRangeEntries(
+  accountIds: string[],
+  startMs: number,
+  endMs: number
+): Promise<CalendarRangeEntries> {
+  const perAccount = await Promise.all(
+    accountIds.map((accountId) =>
+      fetchAccountRangeEntries(accountId, startMs, endMs).catch((error): CalendarRangeEntries => {
+        console.error("[calendar] failed to load account", { accountId, error });
+        return { occurrences: [], reminders: [] };
+      })
+    )
+  );
+  return {
+    occurrences: perAccount.flatMap((entries) => entries.occurrences),
+    reminders: perAccount.flatMap((entries) => entries.reminders)
+  };
+}
 
 /**
  * Full row for one event. The range listing leaves out the raw ICS and the

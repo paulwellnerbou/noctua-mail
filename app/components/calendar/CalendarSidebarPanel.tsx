@@ -5,6 +5,7 @@ import { X, ExternalLink } from "lucide-react";
 import { openDetachedWindow } from "@/lib/ui/openDetachedWindow";
 import { formatCalendarPageTitle } from "@/lib/appBranding";
 import CalendarEventBrowser from "./CalendarEventBrowser";
+import type { CalendarAccount } from "./calendarAccounts";
 import CalendarDropOverlay from "./CalendarDropOverlay";
 import { useCalendarIcsDrop } from "./useCalendarIcsDrop";
 import styles from "./CalendarSidebarPanel.module.css";
@@ -12,14 +13,16 @@ import TooltipIconButton from "@/app/components/TooltipIconButton";
 
 type Props = {
   accountId: string;
+  accounts: CalendarAccount[];
   firstDay?: 0 | 1;
   onClose: () => void;
-  onOpenMessage?: (messageId: string) => void;
-  onFindRelatedByInviteUid?: (uid: string) => void;
+  onOpenMessage?: (messageId: string, accountId: string) => void;
+  onFindRelatedByInviteUid?: (uid: string, accountId: string) => void;
 };
 
 export default function CalendarSidebarPanel({
   accountId,
+  accounts,
   firstDay,
   onClose,
   onOpenMessage,
@@ -62,6 +65,7 @@ export default function CalendarSidebarPanel({
       <div className={styles.calendarContainer}>
         <CalendarEventBrowser
           accountId={accountId}
+          accounts={accounts}
           firstDay={firstDay}
           onOpenMessage={onOpenMessage}
           onFindRelatedByInviteUid={onFindRelatedByInviteUid}

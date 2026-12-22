@@ -57,7 +57,10 @@
   line-height: inherit;
 }
 
+/* The classic theme only gives buttons inline borders. */
 .calendar-root .calendar-button {
+  border-block-style: solid;
+  border-block-width: 1px;
   padding: 0.3em 0.65em;
   font-size: 0.8em;
   line-height: 1.5;
@@ -192,6 +195,35 @@
 .calendar-root .calendar-event-partstat-declined .calendar-event-title {
   text-decoration: line-through;
 }
+
+/* Account marker, for when the calendar shows several accounts. The fill
+   already encodes source and participation, so the account gets its own bar at
+   the event's leading edge. */
+.calendar-root .calendar-event-account::before {
+  background: var(--calendar-account-color);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--surface);
+  content: "";
+  inset-block: 1px;
+  inset-inline-start: 1px;
+  pointer-events: none;
+  position: absolute;
+  width: 4px;
+  z-index: 1;
+}
+
+.calendar-root .calendar-event-account {
+  padding-inline-start: 6px;
+}
+
+.calendar-account-color-0 { --calendar-account-color: var(--pink-9); }
+.calendar-account-color-1 { --calendar-account-color: var(--lime-9); }
+.calendar-account-color-2 { --calendar-account-color: var(--orange-9); }
+.calendar-account-color-3 { --calendar-account-color: var(--cyan-9); }
+.calendar-account-color-4 { --calendar-account-color: var(--brown-9); }
+.calendar-account-color-5 { --calendar-account-color: var(--violet-9); }
+.calendar-account-color-6 { --calendar-account-color: var(--tomato-9); }
+.calendar-account-color-7 { --calendar-account-color: var(--mint-9); }
 
 /* Month cells have no time axis, so "now" is marked across today's cell at the
    fraction of the day set on --noctua-now-day-fraction by CalendarView — hence

@@ -120,13 +120,8 @@ import {
 } from "@/lib/messageListSort";
 import { stripHtmlToText } from "@/lib/html";
 import {
-  CALENDAR_EVENTS_UPDATED_EVENT,
-  dispatchCalendarSyncCompletedEvent
-} from "@/app/components/calendar/calendarEventsClient";
-import {
   buildAccountApiPath,
   buildAccountCalendarDeviceTimeZonePath,
-  buildAccountCalendarSyncPath,
   buildAccountRecipientAliasPath,
   buildAccountRecipientAliasesPath,
   buildAccountComposeRecipientsPath,
@@ -211,6 +206,7 @@ import {
 import TopBar from "./mailclient/TopBar";
 import BottomStatusBar from "./mailclient/status/BottomStatusBar";
 import CalendarSidebarPanel from "./calendar/CalendarSidebarPanel";
+import { useCaldavSync } from "./mailclient/useCaldavSync";
 import { type UndoMoveTarget } from "./mailclient/useMessageMoveActions";
 import type {
   Account,
@@ -3652,19 +3648,35 @@ export default function MailClient({
     ]
   );
 
-  const handleFindRelatedByCalendarInviteUid = (eventUid: string) => {
+  const searchByCalendarInviteUid = (eventUid: string) => {
     const normalizedUid = eventUid.trim().replace(/"/g, "");
     if (!normalizedUid) return;
-    if (searchScope === "folder" && activeFolderId) {
-      setLastFolderId(activeFolderId);
-    }
     const uidQueryTerm = /\\s/.test(normalizedUid) ? `"${normalizedUid}"` : normalizedUid;
     setSearchScope("all");
     setActiveFolderId("");
     setQuery(`invite:${uidQueryTerm}`);
   };
 
-  const handleOpenCalendarMessage = (messageId: string) => {
+  const handleFindRelatedByCalendarInviteUid = (eventUid: string) => {
+    if (searchScope === "folder" && activeFolderId) {
+      setLastFolderId(activeFolderId);
+    }
+    searchByCalendarInviteUid(eventUid);
+  };
+
+  const handleFindRelatedCalendarInvite = async (eventUid: string, accountId: string) => {
+    if (accountId === activeAccountId) {
+      handleFindRelatedByCalendarInviteUid(eventUid);
+      return;
+    }
+    if (await switchAccount(accountId)) searchByCalendarInviteUid(eventUid);
+  };
+
+  const handleOpenCalendarMessage = (messageId: string, accountId: string) => {
+    if (accountId !== activeAccountId) {
+      openMessageByExternalMessageId(messageId, "calendar", accountId);
+      return;
+    }
     const msg = messageById.get(messageId) ?? null;
     if (msg) {
       openMessageInPane(msg);
@@ -4280,40 +4292,7 @@ export default function MailClient({
     writeInitialSyncSessionStatus
   ]);
 
-  // CalDAV periodic sync
-  useEffect(() => {
-    if (!activeAccountId || !initialDataReady) return;
-    const caldav = currentAccount?.caldav;
-    if (!caldav?.url) return;
-    const intervalMs = caldav.syncIntervalMs ?? 15 * 60 * 1000;
-    const accountId = activeAccountId;
-    let debounceTimer: number | undefined;
-    const doSync = async () => {
-      try {
-        await apiFetch(buildAccountCalendarSyncPath(accountId), { method: "POST" });
-      } finally {
-        // Signal listeners (e.g. the write-back conflict banner) that server
-        // state may have changed — without re-dispatching the events-updated
-        // signal that drives this sync, which would loop.
-        dispatchCalendarSyncCompletedEvent();
-      }
-    };
-    void doSync();
-    const timer = window.setInterval(() => void doSync(), intervalMs);
-    // Local edits dispatch CALENDAR_EVENTS_UPDATED_EVENT; sync shortly after so
-    // the change reaches the server without waiting for the periodic tick.
-    // Debounced to coalesce bursts (e.g. multi-step edits).
-    const onLocalChange = () => {
-      if (debounceTimer) window.clearTimeout(debounceTimer);
-      debounceTimer = window.setTimeout(() => void doSync(), 1500);
-    };
-    window.addEventListener(CALENDAR_EVENTS_UPDATED_EVENT, onLocalChange);
-    return () => {
-      window.clearInterval(timer);
-      if (debounceTimer) window.clearTimeout(debounceTimer);
-      window.removeEventListener(CALENDAR_EVENTS_UPDATED_EVENT, onLocalChange);
-    };
-  }, [activeAccountId, currentAccount?.caldav?.url, currentAccount?.caldav?.syncIntervalMs, initialDataReady, apiFetch]);
+  useCaldavSync({ accounts, enabled: Boolean(activeAccountId) && initialDataReady, apiFetch });
 
   // Floating invite times are read in the zone of the device the account is
   // used from unless an explicit calendar time zone is set; the server only
@@ -5706,10 +5685,11 @@ export default function MailClient({
             <div style={{ width: calendarSidebarWidth, flexShrink: 0, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
               <CalendarSidebarPanel
                 accountId={activeAccountId}
+                accounts={accounts}
                 firstDay={calendarFirstDay}
                 onClose={() => setCalendarSidebarOpen(false)}
                 onOpenMessage={handleOpenCalendarMessage}
-                onFindRelatedByInviteUid={handleFindRelatedByCalendarInviteUid}
+                onFindRelatedByInviteUid={handleFindRelatedCalendarInvite}
               />
             </div>
           </>
@@ -6012,6 +5992,7 @@ export default function MailClient({
         accountFolders={accountFolders}
         mailCheckMode={mailCheckMode}
         activeAccountId={activeAccountId}
+        accounts={accounts}
         pendingCalendarReminders={pendingCalendarReminders}
         upcomingEvents={upcomingCalendarEvents}
         onRefreshPendingReminders={refreshPendingCalendarReminders}
@@ -6029,7 +6010,7 @@ export default function MailClient({
         onReloginAccount={handleOpenReloginFromException}
         onOpenCalendarSidebar={() => setCalendarSidebarOpen(true)}
         onOpenCalendarMessage={handleOpenCalendarMessage}
-        onFindRelatedCalendarInviteUid={handleFindRelatedByCalendarInviteUid}
+        onFindRelatedCalendarInviteUid={handleFindRelatedCalendarInvite}
         calendarFirstDay={calendarFirstDay}
         accountDateFormat={accountDateFormat}
       />
