@@ -27,13 +27,14 @@ const keyword = (name: string, value: boolean): FlagStep => ({
   value
 });
 
+// A new keyword comes first, so that a refused one leaves the mail as it was.
 const FLAG_STEPS: Partial<Record<MailChangeAction, FlagStep[]>> = {
   mark_read: [seen(true)],
   mark_unread: [seen(false)],
   flag: [flagged(true)],
   unflag: [flagged(false)],
-  mark_todo: [keyword(DONE_FLAG, false), keyword(TODO_FLAG, true)],
-  mark_done: [keyword(TODO_FLAG, false), keyword(DONE_FLAG, true)],
+  mark_todo: [keyword(TODO_FLAG, true), keyword(DONE_FLAG, false)],
+  mark_done: [keyword(DONE_FLAG, true), keyword(TODO_FLAG, false)],
   clear_todo: [keyword(TODO_FLAG, false), keyword(DONE_FLAG, false)]
 };
 
@@ -78,9 +79,10 @@ async function changeFlags(
   steps: FlagStep[]
 ) {
   const notSynced = new Set<string>();
+  let remaining = mailIds;
   for (const { imapFlag, ...step } of steps) {
     // Read anew for every step, because a step writes the complete flags of a mail.
-    const mails = await getStoredMessagesByIds(account.id, mailIds);
+    const mails = await getStoredMessagesByIds(account.id, remaining);
     const targets = mails.flatMap(({ id, mailboxPath, imapUid, flags, threadId }) => {
       if (hasMessageFlag(flags, imapFlag) === step.value) return [];
       if (!hasValidImapMetadata({ mailboxPath, imapUid })) {
@@ -89,7 +91,17 @@ async function changeFlags(
       }
       return [{ messageId: id, mailboxPath: mailboxPath!, imapUid: imapUid!, flags, threadId }];
     });
-    await server.setFlag({ accountId: account.id, account, clientId, targets, ...step });
+    const changed = await server.setFlag({
+      accountId: account.id,
+      account,
+      clientId,
+      targets,
+      skipRefused: true,
+      ...step
+    });
+    const refused = new Set(targets.map((target) => target.messageId));
+    changed.forEach(({ messageId }) => refused.delete(messageId));
+    remaining = remaining.filter((id) => !refused.has(id));
   }
   return notSynced;
 }
@@ -174,7 +186,7 @@ async function applyToAccount(
   // What counts is the state afterwards: a batch can fail halfway, and a move
   // that the server refuses is taken back in the background.
   const after = await loadMails(accountId, mailIds);
-  const updates: MailUpdates = { accountId, moved: [], flagsByMailId: {}, topicsByThreadId: {} };
+  const updates: MailUpdates = { accountId, movedIds: [], flagsByMailId: {}, topicsByThreadId: {} };
   const results = changes.map((change): MailChangeResult => {
     const undo = undoByChange.get(change);
     const mail = after.mailsById.get(change.mailId);
@@ -183,7 +195,7 @@ async function applyToAccount(
       return { status: "failed", error: errors.get(change) ?? REFUSED };
     }
     if (change.action === "move") {
-      updates.moved.push({ id: mail.id, messageId: mail.messageId });
+      updates.movedIds.push(mail.id);
     } else if (isTopicChange(change)) {
       const threadId = mail.threadId ?? "";
       updates.topicsByThreadId[threadId] = after.topicsByThreadId.get(threadId) ?? [];

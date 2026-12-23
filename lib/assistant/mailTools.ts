@@ -6,6 +6,7 @@ import { MAIL_CHANGE_ACTIONS, type ProposeChangesOutput } from "@/lib/assistant/
 import { describeProposal, prepareProposal } from "@/lib/assistant/proposeChanges";
 import type { Account, Attachment, Folder, Message } from "@/lib/data";
 import { htmlMailToText } from "@/lib/mail/htmlMailToText";
+import { folderPathLabel } from "@/lib/mailboxPaths";
 import { hasDoneFlag, hasTodoFlag } from "@/lib/messageFlags";
 import { getFolders, getMessageById, listMessages, listThreadMessages } from "@/lib/serverDb";
 import { getFolderSpecialKind, isDraftsFolder, isSpamFolder, isTrashFolder } from "@/lib/specialFolders";
@@ -76,12 +77,13 @@ function describeFlags(message: Message) {
 
 function toRow(message: Message, foldersById: Map<string, Folder>): AssistantMailRow {
   const nonEmpty = (values: string[]) => (values.length > 0 ? values : undefined);
+  const folder = foldersById.get(message.folderId);
   return {
     id: message.id,
     accountId: message.accountId,
     messageId: message.messageId,
     threadId: message.threadId,
-    folder: foldersById.get(message.folderId)?.name ?? message.folderId,
+    folder: folder ? folderPathLabel(folder, foldersById) : message.folderId,
     date: new Date(message.dateValue).toISOString(),
     from: message.from,
     to: message.to,
@@ -147,12 +149,12 @@ export function createMailTools({
       execute: async ({ accountId }) => ({
         accounts: await Promise.all(
           selectAccounts(accountId).map(async ({ id }) => {
-            const folders = await getFolders(id);
+            const foldersById = await loadFoldersById(id);
             return {
               accountId: id,
-              folders: folders.map((folder) => ({
+              folders: [...foldersById.values()].map((folder) => ({
                 id: folder.id,
-                name: folder.name,
+                name: folderPathLabel(folder, foldersById),
                 specialUse: getFolderSpecialKind(folder),
                 count: folder.count,
                 unread: folder.unreadCount ?? 0

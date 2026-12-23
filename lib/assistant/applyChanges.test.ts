@@ -10,7 +10,7 @@ const { applyMailChanges } = await import("./applyChanges");
 type MailServer = NonNullable<Parameters<typeof applyMailChanges>[0]["server"]>;
 
 /** Stands in for the mail server: changes the local copy as its answer would. */
-function createServer({ refuses = [] as string[] } = {}) {
+function createServer({ refuses = [] as string[], breaksOn = [] as string[] } = {}) {
   const log: string[] = [];
   let nextUid = 100;
   const server: MailServer = {
@@ -18,7 +18,8 @@ function createServer({ refuses = [] as string[] } = {}) {
       if (targets.length === 0) return [];
       const name = keyword ?? (flag === "seen" ? "\\Seen" : "\\Flagged");
       log.push(`${value ? "+" : "-"}${name} ${targets.length}`);
-      if (refuses.includes(name)) throw new Error("refused");
+      if (breaksOn.includes(name)) throw new Error("connection lost");
+      if (refuses.includes(name)) return [];
       const results = targets.map((target) => ({
         messageId: target.messageId,
         flags: [...target.flags.filter((entry) => entry !== name), ...(value ? [name] : [])]
@@ -112,10 +113,10 @@ describe("applyMailChanges", () => {
       "unchanged",
       "done"
     ]);
-    expect(log).toEqual(["+\\Seen 1", "-$Done 1", "+$Todo 1", "move 2 Bills"]);
+    expect(log).toEqual(["+\\Seen 1", "+$Todo 1", "-$Done 1", "move 2 Bills"]);
     expect(await stateOf("a")).toEqual({ folder: "Bills", flags: ["\\Seen"] });
     expect(await stateOf("c")).toEqual({ folder: "INBOX", flags: ["$Todo"] });
-    expect(updates[0]?.moved.map((mail) => mail.id)).toEqual(["a", "b"]);
+    expect(updates[0]?.movedIds).toEqual(["a", "b"]);
     expect(updates[0]?.flagsByMailId).toEqual({ a: ["\\Seen"], c: ["$Todo"] });
 
     const undo = results.flatMap((result) => (result.undo ? [result.undo] : []));
@@ -155,6 +156,29 @@ describe("applyMailChanges", () => {
       expect.stringContaining("folder no longer exists")
     ]);
     expect(await stateOf("a")).toEqual({ folder: "INBOX", flags: ["\\Seen"] });
+  });
+
+  test("a refused to-do keeps the earlier state", async () => {
+    const { account, change, stateOf } = await seed({ a: ["$Done"] });
+    const { server } = createServer({ refuses: ["$Todo"] });
+    const { results } = await applyMailChanges({
+      accounts: [account],
+      server,
+      changes: [change("a", "mark_todo")]
+    });
+    expect(results[0]?.status).toBe("failed");
+    expect(await stateOf("a")).toEqual({ folder: "INBOX", flags: ["$Done"] });
+  });
+
+  test("a lost connection fails one change and not the others", async () => {
+    const { account, change } = await seed({ a: [] });
+    const { server } = createServer({ breaksOn: ["\\Flagged"] });
+    const { results } = await applyMailChanges({
+      accounts: [account],
+      server,
+      changes: [change("a", "flag"), change("a", "mark_read")]
+    });
+    expect(results.map((result) => result.status)).toEqual(["failed", "done"]);
   });
 
   test("leaves a mail alone that the mail server does not have yet", async () => {

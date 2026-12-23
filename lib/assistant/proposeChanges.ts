@@ -1,4 +1,5 @@
 import type { Topic } from "@/lib/data";
+import { folderPathLabel } from "@/lib/mailboxPaths";
 import { getFolders, listThreadMessages } from "@/lib/serverDb";
 import { isDraftsFolder } from "@/lib/specialFolders";
 import { getTopicsForThreads, listTopics } from "@/lib/topics";
@@ -42,6 +43,12 @@ async function prepareForAccount(
     })
   ]);
   const mailsById = new Map(mails.map((mail) => [mail.id, mail]));
+  const foldersById = new Map(folders.map((folder) => [folder.id, folder]));
+  // With its parents, because folders in different places can share a name.
+  const describeFolder = (id: string) => {
+    const folder = foldersById.get(id);
+    return folder ? folderPathLabel(folder, foldersById) : id;
+  };
   const topicsByThreadId = await getTopicsForThreads(accountId, [
     ...new Set(mails.map((mail) => mail.threadId))
   ]);
@@ -49,10 +56,10 @@ async function prepareForAccount(
   const resolveTarget = ({ action, target }: ChangeRequest) => {
     if (isTopicChange({ action })) return findTopic(topics, target);
     if (action !== "move") return undefined;
-    const folder = folders.find((entry) => entry.id === target);
+    const folder = foldersById.get(target ?? "");
     if (!folder) throw new Error(`Unknown folder id "${target ?? ""}". Use an id from list_folders.`);
     if (isDraftsFolder(folder.id, folders)) throw new Error("Mail cannot be moved to the drafts.");
-    return folder;
+    return { id: folder.id, name: describeFolder(folder.id) };
   };
 
   const output: ProposeChangesOutput = { changes: [], unchanged: 0 };
@@ -92,7 +99,7 @@ async function prepareForAccount(
           messageId: mail.messageId,
           subject: mail.subject,
           from: mail.from,
-          folder: folders.find((folder) => folder.id === mail.folderId)?.name ?? mail.folderId
+          folder: describeFolder(mail.folderId)
         },
         targetName: target?.name
       });

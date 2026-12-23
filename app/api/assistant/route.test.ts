@@ -540,6 +540,38 @@ describe("assistant changes", () => {
     expect(await topicsOf(b.id, `${b.id}-thread-bill`)).toEqual([]);
   });
 
+  test("names a folder with its parents", async () => {
+    await saveSettings(localSettings());
+    const a = await seedAccount(userId, "a");
+    const folder = (key: string, name: string, parent?: string): Folder => ({
+      id: `${a.id}-${key}`,
+      accountId: a.id,
+      name,
+      count: 0,
+      parentId: parent ? `${a.id}-${parent}` : null
+    });
+    await saveFoldersForAccount(a.id, [
+      folder("Inbox", "Inbox"),
+      folder("Invoices", "Invoices"),
+      folder("Invoices/2026", "2026", "Invoices"),
+      folder("Travel", "Travel"),
+      folder("Travel/2026", "2026", "Travel")
+    ]);
+    const mail = await a.addMail("trip", "Trip", Date.now(), { folderId: `${a.id}-Invoices/2026` });
+    script.push(
+      toolCall("propose_changes", {
+        changes: [{ accountId: a.id, ids: [mail], action: "move", target: `${a.id}-Travel/2026` }]
+      }),
+      textAnswer("Please check.")
+    );
+    const { chunks } = await ask();
+    const { output } = chunks.find((entry) => entry.type === "tool-output-available");
+    expect(output.changes[0]).toMatchObject({
+      mail: { folder: "Invoices/2026" },
+      targetName: "Travel/2026"
+    });
+  });
+
   test("refuses proposals it cannot check", async () => {
     await saveSettings(localSettings());
     const a = await seedAccount(userId, "a");

@@ -23,7 +23,8 @@ import {
   describeEnd,
   describeRunningStep,
   describeSources,
-  getProposal
+  getProposal,
+  keepUsedCards
 } from "./assistantMessages";
 import { useAssistantSettings, type ApiFetch } from "./useAssistantSettings";
 import styles from "./AssistantPanel.module.css";
@@ -56,6 +57,8 @@ type Props = {
   onClose: () => void;
   onOpenSettings: () => void;
   onOpenMail: (messageId: string, accountId: string) => void;
+  /** Called with the Message-IDs of mails right before they are moved, in any account. */
+  onBeforeMove: (messageIds: string[]) => void;
   /** Called after the user applied or undid changes, possibly in other accounts too. */
   onMailChanged: (updates: MailUpdates[]) => void;
 };
@@ -67,6 +70,7 @@ export default function AssistantPanel({
   onClose,
   onOpenSettings,
   onOpenMail,
+  onBeforeMove,
   onMailChanged
 }: Props) {
   const {
@@ -96,6 +100,7 @@ export default function AssistantPanel({
   // Applying takes a while, and the user can switch accounts meanwhile.
   const onMailChangedRef = useRef(onMailChanged);
   useSyncedRef(onMailChangedRef, onMailChanged);
+  const [busyCards, setBusyCards] = useState(0);
   const [input, setInput] = useState("");
   const [scope, setScope] = useState(ALL_ACCOUNTS);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -148,6 +153,13 @@ export default function AssistantPanel({
     void sendMessage({ text }, requestOptions());
   };
 
+  const tryAgain = () => {
+    const kept = keepUsedCards(messages.at(-1));
+    if (!kept) return void regenerate(requestOptions());
+    setMessages([...messages.slice(0, -1), kept]);
+    void sendMessage(undefined, requestOptions());
+  };
+
   const accountLabel = (accountId: string) => {
     const account = accounts.find((entry) => entry.id === accountId);
     return account && accounts.length > 1 ? calendarAccountLabel(account) : "";
@@ -189,6 +201,8 @@ export default function AssistantPanel({
               apiFetch={apiFetch}
               accountLabel={accountLabel}
               onOpenMail={onOpenMail}
+              onBusyChange={(busy) => setBusyCards((count) => count + (busy ? 1 : -1))}
+              onBeforeMove={onBeforeMove}
               // Kept in the conversation, so that the assistant learns the outcome.
               onRecorded={(output) =>
                 void addToolOutput({
@@ -288,8 +302,9 @@ export default function AssistantPanel({
                   size="1"
                   variant="soft"
                   color="red"
-                  disabled={!settingsCurrent}
-                  onClick={() => void regenerate(requestOptions())}
+                  // Until a card is done, the answer does not tell what became of it.
+                  disabled={!settingsCurrent || busyCards > 0}
+                  onClick={tryAgain}
                 >
                   Try again
                 </Button>

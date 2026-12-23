@@ -51,7 +51,7 @@ export type MailChangeResult = {
 /** What changed in an account, for the views that show its mail. */
 export type MailUpdates = {
   accountId: string;
-  moved: Array<{ id: string; messageId?: string | null }>;
+  movedIds: string[];
   flagsByMailId: Record<string, string[]>;
   topicsByThreadId: Record<string, Topic[]>;
 };

@@ -2623,10 +2623,8 @@ export default function MailClient({
   const handleAssistantChanges = (updates: MailUpdates[]) => {
     const own = updates.find((update) => update.accountId === activeAccountId);
     if (!own) return;
-    const { moved, flagsByMailId, topicsByThreadId } = own;
-    // A moved mail gets a new UID and would otherwise be announced as new.
-    seedNotificationDedupKeys(moved.flatMap(({ messageId }) => (messageId ? [messageId] : [])));
-    evictMessageCaches(moved.map(({ id }) => id));
+    const { movedIds, flagsByMailId, topicsByThreadId } = own;
+    evictMessageCaches(movedIds);
     Object.entries(flagsByMailId).forEach(([id, flags]) => updateThreadCacheWithFlags(id, flags));
     setViewMessage((prev) => {
       const flags = prev && flagsByMailId[prev.id];
@@ -5741,6 +5739,8 @@ export default function MailClient({
                 if (currentAccount) startEditAccount(currentAccount, "assistant");
               }}
               onOpenMail={handleOpenCalendarMessage}
+              // A moved mail gets a new UID and would otherwise be announced as new.
+              onBeforeMove={seedNotificationDedupKeys}
               onMailChanged={handleAssistantChanges}
             />
           </SidePanelSlot>

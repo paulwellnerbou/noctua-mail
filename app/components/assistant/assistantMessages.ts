@@ -1,6 +1,8 @@
+import { isToolUIPart } from "ai";
 import type { AssistantUIMessage } from "@/lib/assistant/chat";
 import type { ProposeChangesOutput } from "@/lib/assistant/changes";
 import type { AssistantMailRow } from "@/lib/assistant/mailTools";
+import { isDecided } from "./mailChangeGroups";
 
 type AssistantPart = AssistantUIMessage["parts"][number];
 
@@ -30,6 +32,26 @@ export function collectMails(messages: AssistantUIMessage[]) {
 export function getProposal(part: AssistantPart): ProposeChangesOutput | null {
   if (part.type !== "tool-propose_changes" || part.state !== "output-available") return null;
   return part.output.changes.length > 0 ? part.output : null;
+}
+
+/**
+ * What to keep of a failed answer when the user tries again: up to its last tool
+ * result, from where the assistant can go on. Null if the answer can be replaced
+ * as a whole, because the user has not used a card in it.
+ */
+export function keepUsedCards(answer: AssistantUIMessage | undefined): AssistantUIMessage | null {
+  const usedCard = answer?.parts.some((part) => {
+    const proposal = getProposal(part);
+    return proposal && isDecided(proposal);
+  });
+  if (!answer || !usedCard) return null;
+  const lastResult = answer.parts
+    .map(
+      (part) =>
+        isToolUIPart(part) && (part.state === "output-available" || part.state === "output-error")
+    )
+    .lastIndexOf(true);
+  return { ...answer, parts: answer.parts.slice(0, lastResult + 1) };
 }
 
 /** What the assistant is doing right now, for the time before text arrives. */

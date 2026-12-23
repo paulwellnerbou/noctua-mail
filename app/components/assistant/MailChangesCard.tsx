@@ -37,6 +37,9 @@ type Props = {
   apiFetch: ApiFetch;
   accountLabel: (accountId: string) => string;
   onOpenMail: (messageId: string, accountId: string) => void;
+  onBusyChange: (busy: boolean) => void;
+  /** Receives the Message-IDs of mails that are about to be moved, by an undo too. */
+  onBeforeMove: (messageIds: string[]) => void;
   /** Receives the proposal with what became of each change. */
   onRecorded: (proposal: ProposeChangesOutput) => void;
   onMailChanged: (updates: MailUpdates[]) => void;
@@ -49,6 +52,8 @@ export default function MailChangesCard({
   apiFetch,
   accountLabel,
   onOpenMail,
+  onBusyChange,
+  onBeforeMove,
   onRecorded,
   onMailChanged
 }: Props) {
@@ -75,7 +80,14 @@ export default function MailChangesCard({
     record: typeof recordApplied | typeof recordUndone
   ) => {
     setBusy(true);
+    onBusyChange(true);
     setError("");
+    onBeforeMove(
+      entries.flatMap(([index, { action }]) => {
+        const messageId = changes[index]?.mail.messageId;
+        return action === "move" && messageId ? [messageId] : [];
+      })
+    );
     try {
       const response = await apiFetch(ASSISTANT_CHANGES_PATH, {
         method: "POST",
@@ -104,6 +116,7 @@ export default function MailChangesCard({
       setError("The server did not answer. Some changes may have been made.");
     } finally {
       setBusy(false);
+      onBusyChange(false);
     }
   };
 

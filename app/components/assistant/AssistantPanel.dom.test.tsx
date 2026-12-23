@@ -44,20 +44,24 @@ const searchResult = {
   accounts: [{ accountId: "acc-2", total: 1, hasMore: false }]
 };
 
-function answerStream(text: string, toolName = "search_mail", output: unknown = searchResult) {
-  const chunks = [
-    { type: "start" },
-    { type: "start-step" },
-    { type: "tool-input-available", toolCallId: "c1", toolName, input: {} },
-    { type: "tool-output-available", toolCallId: "c1", output },
-    { type: "finish-step" },
-    { type: "start-step" },
-    { type: "text-start", id: "t1" },
-    { type: "text-delta", id: "t1", delta: text },
-    { type: "text-end", id: "t1" },
-    { type: "finish-step" },
-    { type: "finish" }
-  ];
+const toolChunks = (toolName: string, output: unknown) => [
+  { type: "start" },
+  { type: "start-step" },
+  { type: "tool-input-available", toolCallId: "c1", toolName, input: {} },
+  { type: "tool-output-available", toolCallId: "c1", output },
+  { type: "finish-step" }
+];
+
+const textChunks = (text: string) => [
+  { type: "start-step" },
+  { type: "text-start", id: "t1" },
+  { type: "text-delta", id: "t1", delta: text },
+  { type: "text-end", id: "t1" },
+  { type: "finish-step" },
+  { type: "finish" }
+];
+
+function streamOf(chunks: object[]) {
   return new Response(
     [...chunks.map((chunk) => JSON.stringify(chunk)), "[DONE]"]
       .map((data) => `data: ${data}\n\n`)
@@ -66,13 +70,18 @@ function answerStream(text: string, toolName = "search_mail", output: unknown = 
   );
 }
 
+const answerStream = (text: string, toolName = "search_mail", output: unknown = searchResult) =>
+  streamOf([...toolChunks(toolName, output), ...textChunks(text)]);
+
 function renderPanel(
   settings: AssistantSettingsView,
   chat: () => Response,
-  applyChanges: (changes: MailChange[]) => Response = () => Response.error()
+  applyChanges: (changes: MailChange[]) => Response | Promise<Response> = () => Response.error()
 ) {
   const requests: Array<Record<string, unknown>> = [];
   const mailUpdates: MailUpdates[][] = [];
+  /** Announced moves and sent changes, in the order they happened. */
+  const log: string[] = [];
   const opened: string[][] = [];
   let settingsOpened = 0;
   let stored = settings;
@@ -81,6 +90,7 @@ function renderPanel(
       return Response.json({ ok: true, settings: stored });
     }
     if (String(input) === ASSISTANT_CHANGES_PATH) {
+      log.push("sent");
       return applyChanges(JSON.parse(String(init?.body)).changes);
     }
     expect(String(input)).toBe(ASSISTANT_CHAT_PATH);
@@ -96,6 +106,7 @@ function renderPanel(
         onClose={() => {}}
         onOpenSettings={() => (settingsOpened += 1)}
         onOpenMail={(messageId, accountId) => opened.push([messageId, accountId])}
+        onBeforeMove={(messageIds) => log.push(messageIds.join())}
         onMailChanged={(updates) => mailUpdates.push(updates)}
       />
     </Theme>
@@ -107,7 +118,7 @@ function renderPanel(
     view.rerender(panel(false));
     await act(async () => view.rerender(panel(true)));
   };
-  return { ...view, requests, opened, mailUpdates, reopenWith, settingsOpened: () => settingsOpened };
+  return { ...view, requests, opened, mailUpdates, log, reopenWith, settingsOpened: () => settingsOpened };
 }
 
 describe("AssistantPanel", () => {
@@ -208,7 +219,7 @@ describe("AssistantPanel", () => {
     };
     const answer = () => answerStream("Please check.", "propose_changes", proposal);
     const updates: MailUpdates[] = [
-      { accountId: "acc-2", moved: [{ id: "One" }], flagsByMailId: {}, topicsByThreadId: {} }
+      { accountId: "acc-2", movedIds: ["One"], flagsByMailId: {}, topicsByThreadId: {} }
     ];
 
     test("applies only the ticked ones, takes them back, and tells the assistant", async () => {
@@ -237,6 +248,12 @@ describe("AssistantPanel", () => {
       fireEvent.click(screen.getByRole("button", { name: "Undo" }));
       expect(await screen.findByText("1 undone, 1 failed")).toBeTruthy();
       expect(applied[1]).toEqual([move("One", "inbox")]);
+      expect(view.log).toEqual([
+        "<One@example.test>,<Three@example.test>",
+        "sent",
+        "<One@example.test>",
+        "sent"
+      ]);
       expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 
       fireEvent.change(screen.getByRole("textbox"), { target: { value: "And now?" } });
@@ -246,6 +263,46 @@ describe("AssistantPanel", () => {
       for (const status of ["undone", "skipped", "failed"]) {
         expect(sent).toContain(`"status":"${status}"`);
       }
+    });
+
+    test("keeps an applied card when the rest of its answer is asked for again", async () => {
+      let attempts = 0;
+      let finishApplying = (_: Response) => {};
+      const view = renderPanel(
+        configured,
+        () => {
+          attempts += 1;
+          return attempts === 1
+            ? streamOf([
+                ...toolChunks("propose_changes", proposal),
+                { type: "start-step" },
+                { type: "text-start", id: "t1" },
+                { type: "text-delta", id: "t1", delta: "Half an ans" },
+                { type: "error", errorText: "Quota used up." }
+              ])
+            : streamOf([{ type: "start" }, ...textChunks("All moved.")]);
+        },
+        () => new Promise((resolve) => (finishApplying = resolve))
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Sort my inbox" }));
+      const tryAgain = await screen.findByRole<HTMLButtonElement>("button", { name: "Try again" });
+      fireEvent.click(screen.getByRole("button", { name: "Apply 3 changes" }));
+      await waitFor(() => expect(tryAgain.disabled).toBe(true));
+      const results = proposal.changes.map(({ change }) => ({
+        status: "done",
+        undo: { ...change, target: "inbox" }
+      }));
+      await act(async () => finishApplying(Response.json({ ok: true, results, updates })));
+      await screen.findByText("3 changes made");
+      await waitFor(() => expect(tryAgain.disabled).toBe(false));
+
+      fireEvent.click(tryAgain);
+      await screen.findByText("All moved.");
+      expect(screen.queryByText("Half an ans")).toBeNull();
+      expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+      const sent = view.requests[1]?.messages as Array<{ role: string; parts: unknown[] }>;
+      expect(sent.map(({ role }) => role)).toEqual(["user", "assistant"]);
+      expect(JSON.stringify(sent[1]?.parts.at(-1))).toContain('"status":"done"');
     });
 
     test("ticks a whole group and keeps the card open when applying fails", async () => {

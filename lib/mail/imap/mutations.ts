@@ -183,14 +183,15 @@ export async function updateImapFlags(
 
 export type ImapFlagTarget = MailboxUidTarget;
 
+/** Returns false if the server refused the change in at least one mailbox. */
 export async function updateImapFlagsBulk(
   account: Account,
   targets: ImapFlagTarget[],
   flag: string,
   enable: boolean,
   clientId?: string
-) {
-  if (targets.length === 0) return;
+): Promise<boolean> {
+  if (targets.length === 0) return true;
   const grouped = groupTargetsByMailbox(targets);
   // `targets` had entries but none survived validation (uid <= 0 / NaN, or
   // empty-trim mailbox path). Surface this loudly so callers don't silently
@@ -199,7 +200,8 @@ export async function updateImapFlagsBulk(
     throw new Error("Message is missing IMAP metadata");
   }
   const logContext = buildLogContext(account, clientId);
-  await withPooledImapClient(account, logContext, async (client) => {
+  return withPooledImapClient(account, logContext, async (client) => {
+    let accepted = true;
     for (const group of grouped) {
       await logImapOp("mailboxOpen", { mailbox: group.mailboxPath, ...logContext }, () =>
         client.mailboxOpen(group.mailboxPath)
@@ -211,15 +213,15 @@ export async function updateImapFlagsBulk(
         flag,
         ...logContext
       };
-      if (enable) {
-        await logImapOp("flagsAdd", opLogContext, () =>
-          client.messageFlagsAdd(group.uids, [flag], { uid: true })
-        );
-      } else {
-        await logImapOp("flagsRemove", opLogContext, () =>
-          client.messageFlagsRemove(group.uids, [flag], { uid: true })
-        );
-      }
+      const stored = enable
+        ? await logImapOp("flagsAdd", opLogContext, () =>
+            client.messageFlagsAdd(group.uids, [flag], { uid: true })
+          )
+        : await logImapOp("flagsRemove", opLogContext, () =>
+            client.messageFlagsRemove(group.uids, [flag], { uid: true })
+          );
+      if (!stored) accepted = false;
     }
+    return accepted;
   });
 }
