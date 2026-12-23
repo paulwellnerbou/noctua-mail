@@ -7,6 +7,8 @@ export type AssistantProviderInfo = {
   /** Preselected model; providers without one ask for a choice. */
   defaultModel: string;
   keyHint: string;
+  /** Where the user creates a key; `keyHint` becomes the link text. */
+  keyUrl?: string;
   /** What the user should know about the provider's handling of their mail. */
   dataNote?: string;
 };
@@ -16,19 +18,22 @@ export const ASSISTANT_PROVIDERS: AssistantProviderInfo[] = [
     id: "anthropic",
     label: "Claude (Anthropic)",
     defaultModel: "claude-sonnet-5-6",
-    keyHint: "From your Anthropic Console account."
+    keyHint: "Create a key in the Claude Console",
+    keyUrl: "https://platform.claude.com/keys/api-keys"
   },
   {
     id: "openai",
     label: "OpenAI",
     defaultModel: "gpt-6.2-sol",
-    keyHint: "From your OpenAI Platform account."
+    keyHint: "Create a key in the OpenAI Platform",
+    keyUrl: "https://platform.openai.com/api-keys"
   },
   {
     id: "google",
     label: "Google Gemini",
     defaultModel: "gemini-helium",
-    keyHint: "From Google AI Studio.",
+    keyHint: "Create a key in Google AI Studio",
+    keyUrl: "https://aistudio.google.com/apikey",
     dataNote:
       "Without billing on your Google project, Google may use your mail to improve its products, and people may read it. This does not apply in the EEA, Switzerland and the UK."
   },
@@ -36,7 +41,7 @@ export const ASSISTANT_PROVIDERS: AssistantProviderInfo[] = [
     id: "openai-compatible",
     label: "Other (OpenAI-compatible server)",
     defaultModel: "",
-    keyHint: "Leave empty if your server needs no key."
+    keyHint: "Leave empty if your server needs no key"
   }
 ];
 

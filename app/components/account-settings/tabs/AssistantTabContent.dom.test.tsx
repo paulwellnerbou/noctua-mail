@@ -54,6 +54,19 @@ describe("AssistantTabContent", () => {
     expect(model()).toBe("saved-model");
   });
 
+  test("links to the page where the chosen provider hands out keys", async () => {
+    await renderTab();
+    const keyLink = () => screen.queryByRole("link", { name: /^Create a key/ })?.getAttribute("href");
+    expect(keyLink()).toBe("https://platform.claude.com/keys/api-keys");
+    await chooseProvider("OpenAI");
+    expect(keyLink()).toBe("https://platform.openai.com/api-keys");
+    await chooseProvider("Google Gemini");
+    expect(keyLink()).toBe("https://aistudio.google.com/apikey");
+    await chooseProvider("Other (OpenAI-compatible server)");
+    expect(keyLink()).toBeUndefined();
+    expect(screen.getByText(/Leave empty if your server needs no key\. Stored encrypted/)).toBeTruthy();
+  });
+
   test("says how Google may use the mail only for Gemini", async () => {
     await renderTab();
     expect(screen.queryByText(/Google may use your mail/)).toBeNull();
