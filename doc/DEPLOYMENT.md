@@ -20,7 +20,8 @@ Quick reference for deploying Noctua Mail in any environment.
 | `IMAP_SECRET_KEY` | 32-byte hex key for IMAP credential encryption | `openssl rand -hex 32` | ✅ Yes |
 | `PORT` | HTTP port to listen on | `3654` | No (default: 3654) |
 | `NOCTUA_DATA_DIR` | Directory for SQLite DB and attachments | `/app/.data/` | No (default: `.data/`) |
-| `IMAP_CREDENTIALS_STORAGE` | Where to store IMAP credentials | `cookie`, `db`, or `both` | No (default: both) |
+| `IMAP_CREDENTIALS_STORAGE` | Where to store IMAP credentials. The mail assistant needs `db` or `both` | `cookie`, `db`, or `both` | No (default: both) |
+| `ASSISTANT_ALLOW_PRIVATE_URLS` | Let users connect the mail assistant to servers on private addresses | `true` | No (default: off) |
 
 ## Generating Secrets
 
@@ -144,6 +145,9 @@ These are auto-managed and should be included in backups if the app is running.
 - Port 25 (SMTP)
 - Port 587 (Submission)
 - Port 465 (SMTPS)
+
+### Outbound (Mail Assistant, optional)
+- Port 443 to the AI providers that users set up, or the port of their own server
 
 ## Reverse Proxy (HTTPS)
 

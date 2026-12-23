@@ -84,8 +84,15 @@ describe("isPublicIp — IPv6", () => {
     expect(isPublicIp("::ffff:10.0.0.1")).toBe(false);
   });
 
+  it("rejects the hex form that URL parsing makes of a mapped private IPv4", () => {
+    expect(isPublicIp("::ffff:7f00:1")).toBe(false);
+    expect(isPublicIp("::ffff:a9fe:a9fe")).toBe(false);
+    expect(isPublicIp("::ffff:a00:1")).toBe(false);
+  });
+
   it("accepts IPv4-mapped IPv6 pointing at public IPv4", () => {
     expect(isPublicIp("::ffff:8.8.8.8")).toBe(true);
+    expect(isPublicIp("::ffff:808:808")).toBe(true);
   });
 
   it("accepts global unicast IPv6 addresses", () => {

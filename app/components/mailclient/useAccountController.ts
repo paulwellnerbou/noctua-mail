@@ -452,12 +452,12 @@ export function useAccountController({
     setEditingAccount(null);
   };
 
-  const startEditAccount = (account?: Account) => {
+  const startEditAccount = (account?: Account, tab: ManageTab = "account") => {
     const targetAccount: Account =
       account ?? createBlankEditAccount(() => crypto.randomUUID());
     setEditingAccount(targetAccount);
     setManageOpen(true);
-    setManageTab("account");
+    setManageTab(tab);
   };
 
   const handleCreateSubfolder = async (folder: Folder) => {

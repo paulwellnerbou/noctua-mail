@@ -1,5 +1,6 @@
 import type React from "react";
 import {
+  Bot,
   CheckSquare2,
   ChevronDown,
   Circle,
@@ -68,6 +69,7 @@ type TopBarProps = {
     lastFolderId: string;
     accountFolders: Folder[];
     isSyncing: boolean;
+    assistantOpen: boolean;
   };
   ui: {
     searchFieldsLabel: string;
@@ -93,6 +95,7 @@ type TopBarProps = {
       mode?: "new" | "full",
       options?: SyncTriggerOptions
     ) => void;
+    toggleAssistant: () => void;
     logout: () => void;
   };
 };
@@ -119,7 +122,8 @@ export default function TopBar({
     activeFolderId,
     lastFolderId,
     accountFolders,
-    isSyncing
+    isSyncing,
+    assistantOpen
   } = state;
   const {
     setSearchInput,
@@ -137,6 +141,7 @@ export default function TopBar({
     deleteAccount,
     switchAccount,
     syncAccount,
+    toggleAssistant,
     logout
   } = actions;
   const { searchFieldsLabel, searchBadgesLabel } = ui;
@@ -454,6 +459,16 @@ export default function TopBar({
             tooltip="Check for new mail"
           >
             <RefreshCw size={18} className={isSyncing ? styles.spin : undefined} />
+          </TooltipIconButton>
+          <TooltipIconButton
+            size="2"
+            variant={assistantOpen ? "solid" : "surface"}
+            onClick={toggleAssistant}
+            aria-label="Assistant"
+            aria-pressed={assistantOpen}
+            tooltip="Ask the assistant about your mail"
+          >
+            <Bot size={18} />
           </TooltipIconButton>
         </div>
 

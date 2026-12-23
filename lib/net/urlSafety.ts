@@ -54,6 +54,13 @@ function isPublicIpv6(addr: string): boolean {
   const groups = expandIpv6(lower);
   if (!groups) return false;
 
+  // IPv4-mapped in hex form: URL parsing turns [::ffff:127.0.0.1] into [::ffff:7f00:1].
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    return isPublicIpv4(
+      [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff].join(".")
+    );
+  }
+
   // unspecified ::
   if (groups.every((g) => g === 0)) return false;
   // loopback ::1

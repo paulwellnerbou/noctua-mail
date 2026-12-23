@@ -25,6 +25,7 @@ Contains control-plane and identity data:
 - `users`
 - `user_accounts`
 - `invite_codes`
+- `user_assistant_settings` (AI provider, model and encrypted API key of each user's mail assistant)
 
 Depending on `IMAP_CREDENTIALS_STORAGE`, encrypted IMAP/SMTP passwords may also be stored here:
 - `db`: credentials in DB
@@ -55,6 +56,7 @@ Users lose:
 - account definitions and account-to-user assignments
 - application users and invite codes
 - IMAP/SMTP passwords stored in DB (`IMAP_CREDENTIALS_STORAGE=db|both`)
+- assistant settings, including the API keys
 
 Operational impact:
 - app cannot map users/accounts until rebuilt/recreated

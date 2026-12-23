@@ -22,6 +22,7 @@ import {
   Trash2,
   X
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { AccountDateFormatProvider } from "./AccountDateFormatContext";
 import { AccountCalendarTimeZoneProvider } from "./AccountCalendarTimeZoneContext";
 import { resolveAccountCalendarTimeZone } from "@/lib/accountSettings";
@@ -206,6 +207,8 @@ import {
 import TopBar from "./mailclient/TopBar";
 import BottomStatusBar from "./mailclient/status/BottomStatusBar";
 import CalendarSidebarPanel from "./calendar/CalendarSidebarPanel";
+import SidePanelSlot from "./mailclient/SidePanelSlot";
+import { useFittedListWidth } from "./mailclient/sidePanelLayout";
 import { useCaldavSync } from "./mailclient/useCaldavSync";
 import { type UndoMoveTarget } from "./mailclient/useMessageMoveActions";
 import type {
@@ -277,6 +280,8 @@ import {
 } from "@/lib/recipientLists";
 import { decideStartupSync } from "@/lib/syncPolicy";
 import { logSyncPolicyCall } from "@/lib/syncPolicyLogging";
+const AssistantPanel = dynamic(() => import("./assistant/AssistantPanel"), { ssr: false });
+
 type AuthMeResponse = {
   ok?: boolean;
   user?: User | null;
@@ -367,8 +372,9 @@ export default function MailClient({
   const [leftWidth, setLeftWidth] = useState(270);
   const [listWidth, setListWidth] = useState(840);
   const [dragging, setDragging] = useState<"left" | "list" | null>(null);
-  const [calendarSidebarOpen, setCalendarSidebarOpen] = useState(false);
-  const [calendarSidebarWidth] = useState(400);
+  const [sidePanel, setSidePanel] = useState<"calendar" | "assistant" | null>(null);
+  // Once opened, the assistant stays mounted while hidden, so its conversation survives.
+  const [assistantMounted, setAssistantMounted] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const dragImageRef = useRef<HTMLDivElement | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>("date");
@@ -691,7 +697,12 @@ export default function MailClient({
   const threadMessagesRef = useRef<Message[]>([]);
   const currentKeyRef = useRef("");
   const [, setRelativeTimeCounter] = useState(0);
-  const listIsNarrow = listWidth < 360;
+  const shownListWidth = useFittedListWidth({
+    listWidth,
+    foldersWidth: leftWidth,
+    sidePanelOpen: sidePanel !== null
+  });
+  const listIsNarrow = shownListWidth < 360;
   // searchFields, searchBadges, activeVirtualFolderId, and virtual folder counts moved to useSearchState hook
   const [relatedContext, setRelatedContext] = useState<{
     id: string;
@@ -5341,7 +5352,8 @@ export default function MailClient({
           activeFolderId,
           lastFolderId,
           accountFolders,
-          isSyncing
+          isSyncing,
+          assistantOpen: sidePanel === "assistant"
         }}
         ui={{ searchFieldsLabel, searchBadgesLabel }}
         actions={{
@@ -5364,6 +5376,10 @@ export default function MailClient({
             void switchAccount(accountId);
           },
           syncAccount,
+          toggleAssistant: () => {
+            setAssistantMounted(true);
+            setSidePanel((current) => (current === "assistant" ? null : "assistant"));
+          },
           logout: async () => {
             await apiFetch("/api/auth/logout", { method: "POST", credentials: "include" });
             setAuthState("unauth");
@@ -5447,13 +5463,13 @@ export default function MailClient({
         />
 
         <MessageListOrchestrator
-          listWidth={listWidth}
+          listWidth={shownListWidth}
           scrollRef={listPaneRef}
           listHandleRef={listHandleRef}
           defaultMessageView={currentAccount?.settings?.layout?.defaultView}
           header={{
             state: {
-              listWidth,
+              listWidth: shownListWidth,
               searchScope,
               activeFolderName,
               activeVirtualFolderName: activeVirtualFolder?.name,
@@ -5679,26 +5695,39 @@ export default function MailClient({
           }}
         />
 
-        {calendarSidebarOpen && activeAccountId && (
-          <>
-            <div className="resizer" style={{ cursor: "default", pointerEvents: "none" }} />
-            <div style={{ width: calendarSidebarWidth, flexShrink: 0, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
-              <CalendarSidebarPanel
-                accountId={activeAccountId}
-                accounts={accounts}
-                firstDay={calendarFirstDay}
-                onClose={() => setCalendarSidebarOpen(false)}
-                onOpenMessage={handleOpenCalendarMessage}
-                onFindRelatedByInviteUid={handleFindRelatedCalendarInvite}
-              />
-            </div>
-          </>
+        {sidePanel === "calendar" && activeAccountId && (
+          <SidePanelSlot>
+            <CalendarSidebarPanel
+              accountId={activeAccountId}
+              accounts={accounts}
+              firstDay={calendarFirstDay}
+              onClose={() => setSidePanel(null)}
+              onOpenMessage={handleOpenCalendarMessage}
+              onFindRelatedByInviteUid={handleFindRelatedCalendarInvite}
+            />
+          </SidePanelSlot>
+        )}
+
+        {assistantMounted && (
+          <SidePanelSlot hidden={sidePanel !== "assistant"}>
+            <AssistantPanel
+              accounts={accounts}
+              active={sidePanel === "assistant" && !manageOpen}
+              apiFetch={apiFetch}
+              onClose={() => setSidePanel(null)}
+              onOpenSettings={() => {
+                if (currentAccount) startEditAccount(currentAccount, "assistant");
+              }}
+              onOpenMail={handleOpenCalendarMessage}
+            />
+          </SidePanelSlot>
         )}
       </section>
 
       {manageOpen && editingAccount && (
         <AccountSettingsModal
           editingAccount={editingAccount}
+          accounts={accounts}
           isOpen={manageOpen}
           manageTab={manageTab}
           isExistingAccount={isExistingAccount}
@@ -6008,7 +6037,7 @@ export default function MailClient({
         setOpenPanel={setOpenBottomStatusPanel}
         formatRelativeTime={formatRelativeTime}
         onReloginAccount={handleOpenReloginFromException}
-        onOpenCalendarSidebar={() => setCalendarSidebarOpen(true)}
+        onOpenCalendarSidebar={() => setSidePanel("calendar")}
         onOpenCalendarMessage={handleOpenCalendarMessage}
         onFindRelatedCalendarInviteUid={handleFindRelatedCalendarInvite}
         calendarFirstDay={calendarFirstDay}
