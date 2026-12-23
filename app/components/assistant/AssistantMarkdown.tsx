@@ -15,8 +15,8 @@ const TOPIC_SCHEME = "topic:";
 type AnswerLinks = {
   /** By `mailKey`, which is also what follows the scheme in a link. */
   mails: Map<string, AssistantMailRow>;
-  /** By `topicKey`. */
-  topics: Map<string, TopicLabel>;
+  /** By `topicKey`; null for a name that does not tell which topic is meant. */
+  topics: Map<string, TopicLabel | null>;
   /** Names the account behind a mail; "" when there is only one. */
   accountLabel: (accountId: string) => string;
   onOpenMail: (messageId: string, accountId: string) => void;
@@ -31,16 +31,15 @@ function TopicLink({ accountId, children }: { accountId: string; children?: Reac
     typeof children === "string" ? links?.topics.get(topicKey(accountId, children)) : undefined;
   if (!links || !topic) return children;
   const label = links.accountLabel(accountId);
+  const title = `Show mails with the topic ${topic.name}${label && ` in ${label}`}`;
   return (
     <button
       type="button"
       className={styles.topicLink}
+      aria-label={title}
       onClick={() => links.onOpenTopic(topic.id, accountId)}
     >
-      <TopicBadge
-        topic={topic}
-        title={`Show mails with the topic ${topic.name}${label && ` in ${label}`}`}
-      />
+      <TopicBadge topic={topic} title={title} />
     </button>
   );
 }

@@ -61,7 +61,8 @@ describe("assistant messages", () => {
   test("collects the topics of all tool results by account and name", () => {
     const topic = (id: string, name: string) => ({ id, name, color: null });
     const mails = [
-      { ...mail("a"), topics: [topic("t1", "Travel")] },
+      { ...mail("a"), topics: [topic("t1", "Travel"), topic("t4", "Work")] },
+      { ...mail("c"), topics: [topic("t5", "work"), topic("t4", "Work")] },
       { ...mail("b", "acc-2"), suggestedTopics: [topic("t2", "Travel")] }
     ];
     const topics = collectTopics([
@@ -78,12 +79,13 @@ describe("assistant messages", () => {
           toolCallId: "l",
           state: "output-available",
           input: {},
-          output: { accounts: [{ accountId: "acc-1", topics: [topic("t3", "Bills")] }] }
+          output: { accounts: [{ accountId: "acc-1", topics: [topic("t1", "Travel"), topic("t3", "Bills")] }] }
         }
       ])
     ]);
-    expect([...topics].map(([key, { id }]) => [key, id])).toEqual([
+    expect([...topics].map(([key, found]) => [key, found && found.id])).toEqual([
       ["acc-1/travel", "t1"],
+      ["acc-1/work", null],
       ["acc-2/travel", "t2"],
       ["acc-1/bills", "t3"]
     ]);

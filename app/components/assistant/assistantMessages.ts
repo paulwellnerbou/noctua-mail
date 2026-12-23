@@ -32,11 +32,20 @@ export function collectMails(messages: AssistantUIMessage[]) {
 export const topicKey = (accountId: string, name: string) =>
   `${accountId}/${name.trim().toLowerCase()}`;
 
-/** The topics the tools returned, by `topicKey`. Only these become badges in an answer. */
+/**
+ * The topics the tools returned, by `topicKey`. Only these become badges in an
+ * answer. Null marks a name that several topics of the account share.
+ */
 export function collectTopics(messages: AssistantUIMessage[]) {
-  const topicsByKey = new Map<string, TopicLabel>();
+  const topicsByKey = new Map<string, TopicLabel | null>();
   const add = (accountId: string, topics: Array<TopicLabel | undefined> = []) =>
-    topics.forEach((topic) => topic && topicsByKey.set(topicKey(accountId, topic.name), topic));
+    topics.forEach((topic) => {
+      if (!topic) return;
+      const key = topicKey(accountId, topic.name);
+      const known = topicsByKey.get(key);
+      const isShared = known === null || (known && known.id !== topic.id);
+      topicsByKey.set(key, isShared ? null : topic);
+    });
   for (const part of messages.flatMap((message) => message.parts)) {
     if (!isToolUIPart(part) || part.state !== "output-available") continue;
     if (part.type === "tool-list_topics") {

@@ -163,12 +163,14 @@ describe("AssistantPanel", () => {
       )
     );
     fireEvent.click(await screen.findByRole("button", { name: "Important" }));
-    const badge = await screen.findByRole("button", { name: "Travel" });
+    const badge = await screen.findByRole("button", {
+      name: "Show mails with the topic Travel in two@example.test"
+    });
     expect(badge.querySelector("[data-accent-color=teal]")).toBeTruthy();
     fireEvent.click(badge);
     expect(view.opened).toEqual([["travel-1", "acc-2"]]);
     expect(view.container.textContent).toContain("In Travel, not in Travel or Other.");
-    expect(screen.queryByRole("button", { name: "Other" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Other/ })).toBeNull();
   });
 
   test("renders neither images nor web links nor HTML from an answer", async () => {
