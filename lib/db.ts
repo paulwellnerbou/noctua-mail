@@ -132,6 +132,13 @@ export {
 } from "./db/translations";
 
 export {
+  deleteUserAssistantSettings,
+  getUserAssistantSettings,
+  saveUserAssistantSettings,
+  type UserAssistantSettings
+} from "./db/assistantSettings";
+
+export {
   addUserAccountLink,
   getUserAccounts,
   getUserById,

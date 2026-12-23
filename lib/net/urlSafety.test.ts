@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { assertPublicUrl, isPublicIp, type LookupFn } from "./urlSafety";
+import { assertPublicUrl, fetchPublicUrl, isPublicIp, type LookupFn } from "./urlSafety";
 
 describe("isPublicIp — IPv4", () => {
   it("rejects unspecified 0.0.0.0 and the 0.0.0.0/8 range", () => {
@@ -84,8 +84,15 @@ describe("isPublicIp — IPv6", () => {
     expect(isPublicIp("::ffff:10.0.0.1")).toBe(false);
   });
 
+  it("rejects the hex form that URL parsing makes of a mapped private IPv4", () => {
+    expect(isPublicIp("::ffff:7f00:1")).toBe(false);
+    expect(isPublicIp("::ffff:a9fe:a9fe")).toBe(false);
+    expect(isPublicIp("::ffff:a00:1")).toBe(false);
+  });
+
   it("accepts IPv4-mapped IPv6 pointing at public IPv4", () => {
     expect(isPublicIp("::ffff:8.8.8.8")).toBe(true);
+    expect(isPublicIp("::ffff:808:808")).toBe(true);
   });
 
   it("accepts global unicast IPv6 addresses", () => {
@@ -255,5 +262,84 @@ describe("assertPublicUrl — protocols option", () => {
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.reason).toBe("unsupported-protocol");
     }
+  });
+});
+
+describe("fetchPublicUrl", () => {
+  type Call = { url: string; init: BunFetchRequestInit };
+  const recordCalls = (answer: (url: string) => Response) => {
+    const calls: Call[] = [];
+    const doFetch = async (url: string, init: BunFetchRequestInit) => {
+      calls.push({ url, init });
+      return answer(url);
+    };
+    return { calls, doFetch: doFetch as unknown as typeof fetch };
+  };
+  const refuse = () => {
+    throw Object.assign(new Error("refused"), { code: "ECONNREFUSED" });
+  };
+
+  it("connects to the checked address and keeps the host name for the server", async () => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (request) =>
+        Response.json({
+          host: request.headers.get("host"),
+          path: new URL(request.url).pathname,
+          key: request.headers.get("authorization"),
+          body: await request.text()
+        })
+    });
+    // The name does not resolve, so only the address can lead to the server.
+    const url = new URL(`http://ai.example.invalid:${server.port}/v1/chat`);
+    const response = await fetchPublicUrl(
+      { url, resolved: ["127.0.0.1"] },
+      { method: "POST", headers: { Authorization: "Bearer synthetic" }, body: "question" }
+    );
+    expect(await response.json()).toEqual({
+      host: url.host,
+      path: "/v1/chat",
+      key: "Bearer synthetic",
+      body: "question"
+    });
+    await server.stop(true);
+  });
+
+  it("checks the certificate against the host name and refuses redirects", async () => {
+    const { calls, doFetch } = recordCalls(() => new Response());
+    const url = new URL("https://ai.example.com/v1");
+    await fetchPublicUrl({ url, resolved: ["2001:db8::1"] }, {}, doFetch);
+    expect(calls[0]?.url).toBe("https://[2001:db8::1]/v1");
+    expect(calls[0]?.init).toMatchObject({
+      redirect: "error",
+      tls: { serverName: "ai.example.com" }
+    });
+  });
+
+  it("tries the next address only when there was no connection", async () => {
+    const url = new URL("https://ai.example.com/");
+    const resolved = ["2001:db8::1", "192.0.2.1"];
+    const fallback = recordCalls((target) =>
+      target.includes("192.0.2.1") ? refuse() : new Response("ok")
+    );
+    const response = await fetchPublicUrl({ url, resolved }, {}, fallback.doFetch);
+    expect(await response.text()).toBe("ok");
+    expect(fallback.calls.map((call) => call.url)).toEqual([
+      "https://192.0.2.1/",
+      "https://[2001:db8::1]/"
+    ]);
+
+    const broken = recordCalls(() => {
+      throw new Error("connection lost");
+    });
+    await expect(fetchPublicUrl({ url, resolved }, {}, broken.doFetch)).rejects.toThrow("lost");
+    expect(broken.calls).toHaveLength(1);
+
+    const unreachable = recordCalls(refuse);
+    await expect(fetchPublicUrl({ url, resolved }, {}, unreachable.doFetch)).rejects.toThrow(
+      "refused"
+    );
+    expect(unreachable.calls).toHaveLength(2);
   });
 });

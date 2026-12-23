@@ -36,6 +36,15 @@ Discover connections across your inbox with related mails. When viewing any emai
 
 Access via the "Show related" option in the message action menu or search with `related:<mail-id>`. For calendar invites, use `invite:<uid>` (or `event:<uid>`) to find related invitation mails.
 
+### 💡 Mail Assistant
+Ask an AI about your mail inside the app, for example what was important in the last days, what could be spam, or what could be filed elsewhere:
+- **Your own AI account** – Each user sets up a provider, API key and model under Account settings → Assistant: Claude, OpenAI, Google Gemini, or any OpenAI-compatible server
+- **All mailboxes** – Questions cover every account of the user. Single accounts can be excluded for good or left out of one conversation
+- **Read-only** – The assistant can search and read mail, folders and topics. It cannot change, move or send anything
+- **Answers link to the mails** they are based on, and never load external images or link to web pages
+
+The mails needed to answer a question are sent to the chosen provider.
+
 ### 🤖 MCP Integration
 Built-in **Model Context Protocol (MCP)** support lets AI clients work with your mailbox through a structured, documented tool interface:
 - **Search and retrieval tools** – Query messages, folders, topics, and mailing list aliases
@@ -192,6 +201,19 @@ Control access to the application:
 
 ```bash
 SESSION_SEAL_KEY=<32-byte-hex-key>  # Required for session cookie sealing
+```
+
+#### Mail Assistant
+API keys of the mail assistant are stored encrypted in the database, one per user. This
+needs `IMAP_CREDENTIALS_STORAGE` set to `db` or `both`; with `cookie` the assistant can't
+be set up.
+
+The server only connects to assistant servers on public addresses, so that users can't
+reach services in its internal network. To allow a model server on the same machine or
+network:
+
+```bash
+ASSISTANT_ALLOW_PRIVATE_URLS=true  # Default: off. The desktop app always allows it
 ```
 
 #### Reverse Proxy / Rate Limiting

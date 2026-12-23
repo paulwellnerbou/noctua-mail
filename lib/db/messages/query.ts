@@ -897,6 +897,21 @@ function applyExcludedFolderFilters(
   return where;
 }
 
+/** Both ends are optional; `untilMs` itself is excluded, so adjacent ranges do not overlap. */
+export type MessageDateRange = { sinceMs?: number; untilMs?: number };
+
+function applyDateRangeFilter(where: string, args: any[], dateRange?: MessageDateRange | null) {
+  if (dateRange?.sinceMs !== undefined) {
+    where += " AND m.dateValue >= ?";
+    args.push(dateRange.sinceMs);
+  }
+  if (dateRange?.untilMs !== undefined) {
+    where += " AND m.dateValue < ?";
+    args.push(dateRange.untilMs);
+  }
+  return where;
+}
+
 function applyVisibleMessageFilters(where: string, alias = "m") {
   return `${where} AND COALESCE(${alias}.deleted, 0) = 0`;
 }
@@ -998,6 +1013,7 @@ async function getGroupCounts(params: {
   from?: string[] | null;
   recipients?: string[] | null;
   participants?: string[] | null;
+  dateRange?: MessageDateRange | null;
 }) {
   const {
     accountId,
@@ -1011,7 +1027,8 @@ async function getGroupCounts(params: {
     excludedFolderIds,
     from,
     recipients,
-    participants
+    participants,
+    dateRange
   } =
     params;
   const db = await getAccountDb(accountId);
@@ -1088,6 +1105,7 @@ async function getGroupCounts(params: {
   where = applyInviteUidQueryFilters({ where, args, accountId, inviteUidTerms });
   where = applyBadgeFilters(where, args, badges);
   where = applyExcludedFolderFilters(where, args, excludedFolderIds);
+  where = applyDateRangeFilter(where, args, dateRange);
   const attachmentsFilter = attachmentsOnly ?? badges?.includes("attachments");
   if (attachmentsFilter) {
     where += ` AND ${buildMeaningfulAttachmentExistsSql("m")}`;
@@ -1248,6 +1266,7 @@ async function getTotalCount(params: {
   from?: string[] | null;
   recipients?: string[] | null;
   participants?: string[] | null;
+  dateRange?: MessageDateRange | null;
 }) {
   const db = await getAccountDb(params.accountId);
   const {
@@ -1260,7 +1279,8 @@ async function getTotalCount(params: {
     excludedFolderIds,
     from,
     recipients,
-    participants
+    participants,
+    dateRange
   } =
     params;
   const accountEmail = await getAccountEmail(accountId);
@@ -1336,6 +1356,7 @@ async function getTotalCount(params: {
   where = applyInviteUidQueryFilters({ where, args, accountId, inviteUidTerms });
   where = applyBadgeFilters(where, args, badges);
   where = applyExcludedFolderFilters(where, args, excludedFolderIds);
+  where = applyDateRangeFilter(where, args, dateRange);
   const attachmentsFilter = attachmentsOnly ?? badges?.includes("attachments");
   if (attachmentsFilter) {
     where += ` AND ${buildMeaningfulAttachmentExistsSql("m")}`;
@@ -1888,6 +1909,9 @@ export async function listMessages(params: {
   from?: string[] | null;
   recipients?: string[] | null;
   participants?: string[] | null;
+  dateRange?: MessageDateRange | null;
+  /** Flagged mails lead an unfiltered list unless this is false. */
+  flaggedFirst?: boolean;
   sortBy?: MessageListSortBy;
 }) {
   const {
@@ -1905,6 +1929,8 @@ export async function listMessages(params: {
     from,
     recipients,
     participants,
+    dateRange,
+    flaggedFirst = true,
     sortBy = "date"
   } = params;
   const db = await getAccountDb(accountId);
@@ -1987,11 +2013,13 @@ export async function listMessages(params: {
   where = applyInviteUidQueryFilters({ where, args, accountId, inviteUidTerms });
   where = applyBadgeFilters(where, args, badges);
   where = applyExcludedFolderFilters(where, args, excludedFolderIds);
+  where = applyDateRangeFilter(where, args, dateRange);
   const attachmentsFilter = attachmentsOnly ?? badges?.includes("attachments");
   if (attachmentsFilter) {
     where += ` AND ${buildMeaningfulAttachmentExistsSql("m")}`;
   }
   const shouldPrioritizeFlaggedMessages =
+    flaggedFirst &&
     sortBy === "date" &&
     !hasQuery &&
     !hasInviteUidQuery &&
@@ -2161,7 +2189,8 @@ export async function listMessages(params: {
           excludedFolderIds,
           from,
           recipients,
-          participants
+          participants,
+          dateRange
         }));
   const total =
     inviteDeckSummary?.total ??
@@ -2175,7 +2204,8 @@ export async function listMessages(params: {
       excludedFolderIds,
       from,
       recipients,
-      participants
+      participants,
+      dateRange
     }));
   const hasMore = offset + items.length < total;
   return { items, groups, total, hasMore, baseCount: items.length };

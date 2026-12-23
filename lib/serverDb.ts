@@ -234,3 +234,24 @@ export async function rescheduleCalendarRemindersByEventUid(
   const db = await loadServerDb();
   return db.rescheduleCalendarRemindersByEventUid(...args);
 }
+
+export async function getUserAssistantSettings(
+  ...args: Parameters<ServerDbModule["getUserAssistantSettings"]>
+) {
+  const db = await loadServerDb();
+  return db.getUserAssistantSettings(...args);
+}
+
+export async function saveUserAssistantSettings(
+  ...args: Parameters<ServerDbModule["saveUserAssistantSettings"]>
+) {
+  const db = await loadServerDb();
+  return db.saveUserAssistantSettings(...args);
+}
+
+export async function deleteUserAssistantSettings(
+  ...args: Parameters<ServerDbModule["deleteUserAssistantSettings"]>
+) {
+  const db = await loadServerDb();
+  return db.deleteUserAssistantSettings(...args);
+}

@@ -640,6 +640,16 @@ export function initMasterSchema(db: any) {
       PRIMARY KEY (userId, accountId)
     );
 
+    CREATE TABLE IF NOT EXISTS user_assistant_settings (
+      userId TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      baseUrl TEXT,
+      apiKey TEXT,
+      excludedAccountIds TEXT NOT NULL DEFAULT '[]',
+      updatedAt INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS invite_codes (
       code TEXT PRIMARY KEY,
       role TEXT NOT NULL,

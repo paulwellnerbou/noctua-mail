@@ -13,6 +13,7 @@ import TopicsTabContent from "@/app/components/account-settings/tabs/TopicsTabCo
 import RecipientAliasesTabContent from "@/app/components/account-settings/tabs/RecipientAliasesTabContent";
 import McpTabContent from "@/app/components/account-settings/tabs/McpTabContent";
 import TranslationTabContent from "@/app/components/account-settings/tabs/TranslationTabContent";
+import AssistantTabContent from "@/app/components/account-settings/tabs/AssistantTabContent";
 import OverflowTabsList, { type OverflowTabItem } from "@/app/components/account-settings/OverflowTabsList";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
 export type ManageTab =
@@ -23,6 +24,7 @@ export type ManageTab =
   | "calendar"
   | "topics"
   | "translation"
+  | "assistant"
   | "mcp"
   | "recipient-aliases"
   | "admin";
@@ -40,6 +42,8 @@ function deriveSmtpSecurity(smtp: Account["smtp"]): "tls" | "starttls" | "none" 
 
 type Props = {
   editingAccount: Account;
+  /** All accounts of the user, for settings that are not tied to one account. */
+  accounts?: Account[];
   isOpen: boolean;
   manageTab: ManageTab;
   isExistingAccount: boolean;
@@ -65,6 +69,7 @@ type Props = {
 
 export default function AccountSettingsModal({
   editingAccount: initialAccount,
+  accounts = [],
   isOpen,
   manageTab,
   isExistingAccount,
@@ -135,6 +140,7 @@ export default function AccountSettingsModal({
       { value: "topics", label: "Topics", disabled: !isExistingAccount },
       { value: "calendar", label: "Calendar", disabled: !isExistingAccount },
       { value: "translation", label: "Translation", disabled: !isExistingAccount },
+      { value: "assistant", label: "Assistant", disabled: !isExistingAccount },
       { value: "recipient-aliases", label: "Recipient Aliases", disabled: !isExistingAccount },
       { value: "mcp", label: "MCP", disabled: !isExistingAccount }
     ];
@@ -325,6 +331,15 @@ export default function AccountSettingsModal({
                 onSave={handleSave}
                 canSave={canSaveTranslationTab}
                 apiFetch={apiFetch}
+              />
+            </Tabs.Content>
+
+            <Tabs.Content value="assistant" style={{ flex: "1 1 auto", minHeight: 0, overflow: "hidden" }}>
+              <AssistantTabContent
+                accounts={accounts}
+                apiFetch={fetchFn}
+                onClose={onClose}
+                onNotifySuccess={onNotifySuccess}
               />
             </Tabs.Content>
 

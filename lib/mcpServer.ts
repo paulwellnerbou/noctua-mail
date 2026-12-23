@@ -29,6 +29,7 @@ import {
   type DraftCreateMode
 } from "@/lib/drafts";
 import { loadAttachmentData } from "@/lib/mail/attachmentData";
+import { appendTopicTerms, normalizeStringList, resolveTopicSelectors } from "@/lib/topicSelectors";
 import { registerCalendarTools } from "@/lib/mcpCalendar";
 import { ACCOUNT_ID_ARG, buildToolResult } from "@/lib/mcpToolHelpers";
 import { applyFlagMutationsToMessage } from "@/lib/messageFlagMutation";
@@ -418,12 +419,6 @@ async function loadMessageAttachment(
   return { message, attachment: toMcpAttachment(attachment), data };
 }
 
-function normalizeStringList(values?: string[] | null) {
-  return Array.from(
-    new Set((values ?? []).map((value) => value.trim()).filter(Boolean))
-  );
-}
-
 function normalizePage(value?: number) {
   return Number.isFinite(value) && value && value > 0 ? Math.floor(value) : 1;
 }
@@ -500,49 +495,6 @@ function makeJsonRpcError(id: RequestId | null, code: number, message: string) {
 function exactRelatedQueryId(query: string) {
   const match = query.trim().match(/^related:(.+)$/i);
   return match?.[1]?.trim() ?? "";
-}
-
-async function resolveTopicSelectors(accountId: string, selectors: string[]) {
-  const normalizedSelectors = normalizeStringList(selectors);
-  if (normalizedSelectors.length === 0) return [];
-
-  const topics = await listTopics(accountId);
-  const topicById = new Map<string, (typeof topics)[number]>(
-    topics.map((topic) => [topic.id, topic] as const)
-  );
-  const topicsByName = new Map<string, (typeof topics)[number][]>();
-  topics.forEach((topic) => {
-    const key = topic.name.trim().toLowerCase();
-    const list = topicsByName.get(key) ?? [];
-    list.push(topic);
-    topicsByName.set(key, list);
-  });
-
-  const resolvedIds: string[] = [];
-  normalizedSelectors.forEach((selector) => {
-    const exactId = topicById.get(selector);
-    if (exactId) {
-      resolvedIds.push(exactId.id);
-      return;
-    }
-
-    const byName = topicsByName.get(selector.toLowerCase()) ?? [];
-    if (byName.length === 1) {
-      resolvedIds.push(byName[0]!.id);
-      return;
-    }
-    if (byName.length > 1) {
-      throw new Error(`Topic selector "${selector}" is ambiguous; use an exact topic ID.`);
-    }
-    throw new Error(`Unknown topic selector "${selector}".`);
-  });
-
-  return Array.from(new Set(resolvedIds));
-}
-
-function appendTopicTerms(query: string, topicIds: string[]) {
-  const topicTerms = topicIds.map((topicId) => `topic:${topicId}`);
-  return [...[query.trim()].filter(Boolean), ...topicTerms].join(" ").trim();
 }
 
 async function markMessageAiModified(accountId: string, messageId: string) {

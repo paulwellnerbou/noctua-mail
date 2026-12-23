@@ -54,6 +54,13 @@ function isPublicIpv6(addr: string): boolean {
   const groups = expandIpv6(lower);
   if (!groups) return false;
 
+  // IPv4-mapped in hex form: URL parsing turns [::ffff:127.0.0.1] into [::ffff:7f00:1].
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    return isPublicIpv4(
+      [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff].join(".")
+    );
+  }
+
   // unspecified ::
   if (groups.every((g) => g === 0)) return false;
   // loopback ::1
@@ -104,8 +111,10 @@ export type AssertPublicUrlRejectionReason =
   | "no-dns-records"
   | "dns-lookup-failed";
 
+export type PublicUrl = { url: URL; resolved: string[] };
+
 export type AssertPublicUrlResult =
-  | { ok: true; url: URL; resolved: string[] }
+  | ({ ok: true } & PublicUrl)
   | { ok: false; reason: AssertPublicUrlRejectionReason };
 
 /**
@@ -172,4 +181,42 @@ export async function assertPublicUrl(
     if (!isPublicIp(address)) return { ok: false, reason: "private-ip" };
   }
   return { ok: true, url: parsed, resolved: addrs.map((a) => a.address) };
+}
+
+const UNREACHABLE_CODES = new Set(["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH"]);
+
+/**
+ * Requests a URL that `assertPublicUrl` accepted from the very addresses it
+ * checked. A plain `fetch` resolves the name again, and a hostile DNS server
+ * can answer that second query with a private address.
+ */
+export async function fetchPublicUrl(
+  { url, resolved }: PublicUrl,
+  init: RequestInit = {},
+  doFetch: typeof fetch = fetch
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("Host", url.host);
+  const pinnedInit: BunFetchRequestInit = {
+    ...init,
+    headers,
+    redirect: "error",
+    // The certificate must still belong to the name, not to the address.
+    ...(isIP(url.hostname.replace(/^\[|\]$/g, "")) ? {} : { tls: { serverName: url.hostname } })
+  };
+  // IPv4 first: hosts without IPv6, such as most containers, still get IPv6 addresses from DNS.
+  const addresses = [...resolved].sort((a, b) => isIP(a) - isIP(b));
+  let failure: unknown;
+  for (const address of addresses) {
+    const pinned = new URL(url);
+    pinned.hostname = isIP(address) === 6 ? `[${address}]` : address;
+    try {
+      return await doFetch(pinned.href, pinnedInit);
+    } catch (error) {
+      // Only a connection that never came about may be repeated: the request could cost money.
+      if (!UNREACHABLE_CODES.has((error as { code?: string }).code ?? "")) throw error;
+      failure = error;
+    }
+  }
+  throw failure;
 }
