@@ -14,11 +14,11 @@ export type MessageBadgeProps = {
 
 const badgeConfig: Record<
   MessageBadgeKind,
-  { icon: React.ElementType; label: string; title: string }
+  { icon: React.ElementType; label: string; title?: string; clickTitle?: string }
 > = {
-  flagged: { icon: Flag, label: "Flagged", title: "Unflag message" },
-  todo: { icon: Square, label: "To-Do", title: "Mark as Done" },
-  done: { icon: SquareCheckBig, label: "Done", title: "Mark as To-Do" },
+  flagged: { icon: Flag, label: "Flagged", clickTitle: "Unflag message" },
+  todo: { icon: Square, label: "To-Do", clickTitle: "Mark as Done" },
+  done: { icon: SquareCheckBig, label: "Done", clickTitle: "Mark as To-Do" },
   calendar: { icon: CalendarDays, label: "Calendar Invite", title: "Calendar Invite" },
   "ai-modified": { icon: Sparkles, label: "AI Modified", title: "Modified over MCP" }
 };
@@ -28,6 +28,7 @@ export default function MessageBadge({ kind, showLabel = false, onClick }: Messa
   const Icon = config.icon;
 
   if (onClick) {
+    const clickTitle = config.clickTitle ?? config.title;
     return (
       <Badge
         size="1"
@@ -39,8 +40,8 @@ export default function MessageBadge({ kind, showLabel = false, onClick }: Messa
         <button
           type="button"
           className={styles.flagBadgeButton}
-          title={config.title}
-          aria-label={config.title}
+          title={clickTitle}
+          aria-label={clickTitle}
           onClick={(event) => {
             event.stopPropagation();
             onClick(event);
@@ -59,7 +60,7 @@ export default function MessageBadge({ kind, showLabel = false, onClick }: Messa
       variant="soft"
       color={getFlagBadgeColor(kind)}
       className={styles.badge}
-      title={config.title}
+      title={config.title ?? config.label}
     >
       <Icon size={12} />
       {showLabel && config.label}

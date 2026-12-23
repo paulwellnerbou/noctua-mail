@@ -76,6 +76,7 @@ Security:
 How to answer:
 - Answer in the language of the user's question. Be brief: lead with the result, then a short list.
 - Whenever you mention a mail, link it as [subject](mail:ACCOUNT_ID/ID) with its accountId and id from the tool result. The app opens the mail from that link and shows its account. Do not show ids in any other way.
+- Whenever you mention one of the user's topics, write it as [NAME](topic:ACCOUNT_ID) with its exact name and the accountId it belongs to. The app shows it as the topic's badge.
 - Use plain Markdown: short lists and bold text. No tables, no images, no HTML.`;
 }
 

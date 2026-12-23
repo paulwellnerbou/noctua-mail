@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState, type CSSProperties } from "react";
 import { Button, Checkbox, Flex, Text } from "@radix-ui/themes";
 import { Check, Minus, Undo2, X } from "lucide-react";
+import TopicBadge from "@/app/components/mailclient/TopicBadge";
 import type {
   ApplyChangesResponse,
   MailChange,
@@ -12,6 +13,8 @@ import type {
   ProposedChange
 } from "@/lib/assistant/changes";
 import { ASSISTANT_CHANGES_PATH } from "@/lib/assistant/providers";
+import { topicColorToCssVar } from "@/lib/data";
+import ChangeGroupHeading from "./ChangeGroupHeading";
 import {
   describeOutcome,
   groupChanges,
@@ -57,6 +60,7 @@ export default function MailChangesCard({
   onRecorded,
   onMailChanged
 }: Props) {
+  const cardId = useId();
   const [excluded, setExcluded] = useState<ReadonlySet<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -151,9 +155,16 @@ export default function MailChangesCard({
           ) : (
             <span className={styles.changeText}>{subject}</span>
           )}
-          <span className={`${styles.changeText} ${styles.changeSource}`}>
-            {mail.from} · {mail.folder}
-          </span>
+          <div className={styles.changeSource}>
+            <span className={styles.changeText}>
+              {mail.from} · {mail.folder}
+            </span>
+            {mail.topics
+              .filter((topic) => topic.id !== change.target)
+              .map((topic) => (
+                <TopicBadge key={topic.id} topic={topic} preferShortName />
+              ))}
+          </div>
           {changeError && (
             <Text as="p" size="1" color="red">
               {changeError}
@@ -166,27 +177,44 @@ export default function MailChangesCard({
 
   return (
     <section className={styles.changes} aria-label="Proposed changes">
-      {groupChanges(changes).map(({ key, label, accountId, indexes }) => {
+      {groupChanges(changes).map((group) => {
+        const { key, accountId, indexes, targetTopic } = group;
         const included = indexes.filter((index) => !excluded.has(index)).length;
         const account = accountLabel(accountId);
+        const headingId = `${cardId}-${indexes[0]}`;
         return (
-          <div key={key}>
+          <div key={key} role="group" aria-labelledby={headingId}>
             <div className={styles.changeGroup}>
-              {!decided && indexes.length > 1 && (
-                <Checkbox
-                  size="1"
-                  aria-label={`Include all: ${label}`}
-                  checked={included === indexes.length || (included > 0 && "indeterminate")}
-                  disabled={busy}
-                  onCheckedChange={(checked) => setIncluded(indexes, checked === true)}
-                />
+              {!decided && (
+                <span className={styles.changeGroupCheckbox}>
+                  <Checkbox
+                    size="1"
+                    id={`${headingId}-all`}
+                    aria-label="Include all:"
+                    aria-labelledby={`${headingId}-all ${headingId}`}
+                    checked={included === indexes.length || (included > 0 && "indeterminate")}
+                    disabled={busy}
+                    onCheckedChange={(checked) => setIncluded(indexes, checked === true)}
+                  />
+                </span>
               )}
-              <Text size="2" weight="medium">
-                {label}
-              </Text>
-              {account && <span className={styles.accountTag}>{account}</span>}
+              <div className={styles.changeHeading}>
+                <span id={headingId} className={styles.changeAction}>
+                  <ChangeGroupHeading group={group} />
+                </span>
+                {account && <span className={styles.accountTag}>{account}</span>}
+              </div>
+              <span className={styles.changeCount}>
+                {indexes.length} {indexes.length === 1 ? "mail" : "mails"}
+              </span>
             </div>
-            <ul className={styles.changeList}>
+            <ul
+              className={styles.changeList}
+              style={
+                targetTopic &&
+                ({ "--group-color": topicColorToCssVar(targetTopic.color) } as CSSProperties)
+              }
+            >
               {indexes.map((index) => renderChange(changes[index]!, index))}
             </ul>
           </div>

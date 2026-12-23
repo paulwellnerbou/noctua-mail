@@ -2,7 +2,12 @@ import { tool } from "ai";
 import { z } from "zod";
 import { enrichMessagesWithThreadTopics } from "@/app/api/_helpers/enrichMessagesWithThreadTopics";
 import { fromCalendarTimeZoneWallDate } from "@/lib/calendarTimezones";
-import { MAIL_CHANGE_ACTIONS, type ProposeChangesOutput } from "@/lib/assistant/changes";
+import {
+  MAIL_CHANGE_ACTIONS,
+  toTopicLabel,
+  type ProposeChangesOutput,
+  type TopicLabel
+} from "@/lib/assistant/changes";
 import { describeProposal, prepareProposal } from "@/lib/assistant/proposeChanges";
 import type { Account, Attachment, Folder, Message } from "@/lib/data";
 import { htmlMailToText } from "@/lib/mail/htmlMailToText";
@@ -38,8 +43,9 @@ export type AssistantMailRow = {
   category?: string;
   flags?: string[];
   attachments?: string[];
-  topics?: string[];
-  suggestedTopics?: string[];
+  /** The model gets only the names. */
+  topics?: TopicLabel[];
+  suggestedTopics?: TopicLabel[];
   body?: string;
   bodyTruncated?: boolean;
   /** Set when there is no text to read, for example in a mail made of images. */
@@ -76,7 +82,7 @@ function describeFlags(message: Message) {
 }
 
 function toRow(message: Message, foldersById: Map<string, Folder>): AssistantMailRow {
-  const nonEmpty = (values: string[]) => (values.length > 0 ? values : undefined);
+  const nonEmpty = <T,>(values: T[]) => (values.length > 0 ? values : undefined);
   const folder = foldersById.get(message.folderId);
   return {
     id: message.id,
@@ -90,8 +96,8 @@ function toRow(message: Message, foldersById: Map<string, Folder>): AssistantMai
     subject: message.subject,
     category: message.category || undefined,
     flags: nonEmpty(describeFlags(message)),
-    topics: nonEmpty((message.topics ?? []).map((topic) => topic.name)),
-    suggestedTopics: nonEmpty((message.topicSuggestions ?? []).map((topic) => topic.name))
+    topics: nonEmpty((message.topics ?? []).map(toTopicLabel)),
+    suggestedTopics: nonEmpty((message.topicSuggestions ?? []).map(toTopicLabel))
   };
 }
 
@@ -104,6 +110,8 @@ async function loadFoldersById(accountId: string) {
   return new Map((await getFolders(accountId)).map((folder) => [folder.id, folder]));
 }
 
+const topicNames = (topics?: TopicLabel[]) => topics?.map((topic) => topic.name);
+
 function withoutAppFields<T extends { mails: AssistantMailRow[] }>(output: T) {
   return {
     type: "json" as const,
@@ -111,7 +119,12 @@ function withoutAppFields<T extends { mails: AssistantMailRow[] }>(output: T) {
     value: JSON.parse(
       JSON.stringify({
         ...output,
-        mails: output.mails.map((mail) => ({ ...mail, messageId: undefined }))
+        mails: output.mails.map((mail) => ({
+          ...mail,
+          messageId: undefined,
+          topics: topicNames(mail.topics),
+          suggestedTopics: topicNames(mail.suggestedTopics)
+        }))
       })
     )
   };
@@ -172,9 +185,18 @@ export function createMailTools({
         accounts: await Promise.all(
           selectAccounts(accountId).map(async ({ id }) => ({
             accountId: id,
-            topics: (await listTopics(id)).map((topic) => topic.name)
+            topics: (await listTopics(id)).map(toTopicLabel)
           }))
         )
+      }),
+      toModelOutput: ({ output }) => ({
+        type: "json" as const,
+        value: {
+          accounts: output.accounts.map(({ accountId, topics }) => ({
+            accountId,
+            topics: topics.map((topic) => topic.name)
+          }))
+        }
       })
     }),
 

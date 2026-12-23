@@ -25,11 +25,30 @@ export type MailChange = {
   target?: string;
 };
 
+/** What the app needs to show a topic as its badge. */
+export type TopicLabel = Pick<Topic, "id" | "name" | "shortName" | "color">;
+
+export const toTopicLabel = ({ id, name, shortName, color }: Topic): TopicLabel => ({
+  id,
+  name,
+  shortName,
+  color
+});
+
 export type ProposedChange = {
   change: MailChange;
-  mail: { messageId?: string; subject: string; from: string; folder: string };
+  mail: {
+    messageId?: string;
+    subject: string;
+    from: string;
+    folder: string;
+    /** The topics the mail had when the change was proposed. */
+    topics: TopicLabel[];
+  };
   /** The name behind `change.target`. */
   targetName?: string;
+  /** Set when `change.target` is a topic. */
+  targetTopic?: TopicLabel;
   /** Missing while the user has not decided. */
   status?: "done" | "failed" | "skipped" | "undone";
   error?: string;

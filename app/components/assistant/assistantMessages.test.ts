@@ -3,6 +3,7 @@ import type { AssistantUIMessage } from "@/lib/assistant/chat";
 import type { AssistantMailRow } from "@/lib/assistant/mailTools";
 import {
   collectMails,
+  collectTopics,
   describeChatError,
   describeEnd,
   describeRunningStep,
@@ -55,6 +56,37 @@ describe("assistant messages", () => {
     const mails = collectMails([answer([part])]);
     expect(mails.get("acc-1/a")?.accountId).toBe("acc-1");
     expect(mails.get("acc-2/a")?.accountId).toBe("acc-2");
+  });
+
+  test("collects the topics of all tool results by account and name", () => {
+    const topic = (id: string, name: string) => ({ id, name, color: null });
+    const mails = [
+      { ...mail("a"), topics: [topic("t1", "Travel")] },
+      { ...mail("b", "acc-2"), suggestedTopics: [topic("t2", "Travel")] }
+    ];
+    const topics = collectTopics([
+      answer([
+        {
+          type: "tool-search_mail",
+          toolCallId: "s",
+          state: "output-available",
+          input: {},
+          output: { mails, accounts: [] }
+        },
+        {
+          type: "tool-list_topics",
+          toolCallId: "l",
+          state: "output-available",
+          input: {},
+          output: { accounts: [{ accountId: "acc-1", topics: [topic("t3", "Bills")] }] }
+        }
+      ])
+    ]);
+    expect([...topics].map(([key, { id }]) => [key, id])).toEqual([
+      ["acc-1/travel", "t1"],
+      ["acc-2/travel", "t2"],
+      ["acc-1/bills", "t3"]
+    ]);
   });
 
   test("counts each mail once in the sources", () => {
