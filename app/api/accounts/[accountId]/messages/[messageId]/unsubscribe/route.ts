@@ -16,6 +16,7 @@ type Params = AccountRouteParams & {
  * (`List-Unsubscribe`). `fetchUntrustedUrl` enforces https and rejects
  * loopback / RFC 1918 / link-local / multicast / IPv6 unique-local hosts, both
  * literal and DNS-resolved, for the URL itself and for every redirect target.
+ * Plain http is accepted only for the page a sender redirects to afterwards.
  */
 export type OneClickUnsubscribeResult =
   | { ok: true; status: number }
@@ -39,7 +40,11 @@ export async function performOneClickUnsubscribe(
         body: "List-Unsubscribe=One-Click",
         signal: AbortSignal.timeout(timeoutMs)
       },
-      { fetch: options?.fetchImpl, lookup: options?.lookup }
+      {
+        fetch: options?.fetchImpl,
+        lookup: options?.lookup,
+        redirectedGetProtocols: ["http:", "https:"]
+      }
     );
     if (res.ok) {
       return { ok: true, status: res.status };

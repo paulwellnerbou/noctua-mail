@@ -111,27 +111,37 @@ describe("performOneClickUnsubscribe — request behaviour", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  test("follows a redirect to another public page", async () => {
-    const fetchImpl = mock(async (url: string | URL) =>
+  const redirectingFetch = (location: string, status: number) =>
+    mock(async (url: string | URL) =>
       String(url).endsWith("/unsub")
-        ? new Response(null, {
-            status: 302,
-            headers: { location: "https://www.example.test/goodbye" }
-          })
+        ? new Response(null, { status, headers: { location } })
         : new Response(null, { status: 200 })
     );
+
+  test("follows a redirect to a public page, also over plain http", async () => {
+    for (const page of ["https://www.example.test/goodbye", "http://www.example.test/goodbye"]) {
+      const fetchImpl = redirectingFetch(page, 302);
+      const res = await performOneClickUnsubscribe("https://public.example.test/unsub", {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        lookup: publicLookup
+      });
+      expect(res).toEqual({ ok: true, status: 200 });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  test("does not repeat the POST over plain http", async () => {
+    const fetchImpl = redirectingFetch("http://www.example.test/goodbye", 307);
     const res = await performOneClickUnsubscribe("https://public.example.test/unsub", {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       lookup: publicLookup
     });
-    expect(res).toEqual({ ok: true, status: 200 });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(res.ok).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   test("does not request a redirect target in the private network", async () => {
-    const fetchImpl = mock(async () =>
-      new Response(null, { status: 307, headers: { location: "https://10.0.0.5/admin" } })
-    );
+    const fetchImpl = redirectingFetch("https://10.0.0.5/admin", 307);
     const res = await performOneClickUnsubscribe("https://public.example.test/unsub", {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       lookup: publicLookup

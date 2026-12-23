@@ -112,6 +112,42 @@ describe("isPublicIp — IPv6", () => {
   });
 });
 
+describe("isPublicIp — reserved ranges and embedded IPv4", () => {
+  it("rejects shared, benchmark, protocol and reserved IPv4 ranges but not their neighbours", () => {
+    for (const address of [
+      "100.64.0.1",
+      "100.127.255.255",
+      "192.0.0.1",
+      "198.18.0.1",
+      "198.19.255.255",
+      "240.0.0.1",
+      "255.255.255.255"
+    ]) {
+      expect(isPublicIp(address)).toBe(false);
+    }
+    for (const address of ["100.63.255.255", "100.128.0.1", "192.0.1.1", "198.17.0.1", "198.20.0.1"]) {
+      expect(isPublicIp(address)).toBe(true);
+    }
+  });
+
+  it("classifies an IPv6 address by the IPv4 address in it", () => {
+    for (const address of [
+      "::7f00:1",
+      "::ffff:7f00:1",
+      "64:ff9b::7f00:1",
+      "64:ff9b::a00:5",
+      "64:ff9b:1::808:808",
+      "2002:7f00:1::",
+      "2002:a00:5::1"
+    ]) {
+      expect(isPublicIp(address)).toBe(false);
+    }
+    for (const address of ["::ffff:808:808", "64:ff9b::808:808", "2002:808:808::1"]) {
+      expect(isPublicIp(address)).toBe(true);
+    }
+  });
+});
+
 describe("assertPublicUrl", () => {
   const denyLookup: LookupFn = async () => {
     throw new Error("DNS should not be called in this test");
@@ -328,10 +364,11 @@ describe("fetchPublicUrl", () => {
   it("tries the next address only when there was no connection", async () => {
     const url = new URL("https://ai.example.com/");
     const resolved = ["2001:db8::1", "192.0.2.1"];
+    const reachable = async () => true;
     const fallback = recordCalls((target) =>
       target.includes("192.0.2.1") ? refuse() : new Response("ok")
     );
-    const response = await fetchPublicUrl({ url, resolved }, {}, fallback.doFetch);
+    const response = await fetchPublicUrl({ url, resolved }, {}, fallback.doFetch, reachable);
     expect(await response.text()).toBe("ok");
     expect(fallback.calls.map((call) => call.url)).toEqual([
       "https://192.0.2.1/",
@@ -341,14 +378,36 @@ describe("fetchPublicUrl", () => {
     const broken = recordCalls(() => {
       throw new Error("connection lost");
     });
-    await expect(fetchPublicUrl({ url, resolved }, {}, broken.doFetch)).rejects.toThrow("lost");
+    await expect(fetchPublicUrl({ url, resolved }, {}, broken.doFetch, reachable)).rejects.toThrow("lost");
     expect(broken.calls).toHaveLength(1);
 
     const unreachable = recordCalls(refuse);
-    await expect(fetchPublicUrl({ url, resolved }, {}, unreachable.doFetch)).rejects.toThrow(
-      "refused"
-    );
+    await expect(
+      fetchPublicUrl({ url, resolved }, {}, unreachable.doFetch, reachable)
+    ).rejects.toThrow("refused");
     expect(unreachable.calls).toHaveLength(2);
+  });
+
+  it("sends nothing to an address that does not answer while another one is left", async () => {
+    const { calls, doFetch } = recordCalls(() => new Response("ok"));
+    const probed: string[] = [];
+    const url = new URL("https://ai.example.com/");
+    const resolved = ["192.0.2.1", "192.0.2.2", "2001:db8::1"];
+    await fetchPublicUrl({ url, resolved }, {}, doFetch, async (address, port) => {
+      probed.push(`${address} ${port}`);
+      return false;
+    });
+    expect(probed).toEqual(["192.0.2.1 443", "192.0.2.2 443"]);
+    expect(calls.map((call) => call.url)).toEqual(["https://[2001:db8::1]/"]);
+  });
+
+  it("skips an address that refuses the connection", async () => {
+    const server = Bun.serve({ port: 0, hostname: "::1", fetch: () => new Response("ok") });
+    const url = new URL(`http://ai.example.invalid:${server.port}/`);
+    const { calls, doFetch } = recordCalls(() => new Response("ok"));
+    await fetchPublicUrl({ url, resolved: ["127.0.0.1", "::1"] }, {}, doFetch);
+    expect(calls.map((call) => call.url)).toEqual([`http://[::1]:${server.port}/`]);
+    await server.stop(true);
   });
 });
 
@@ -460,6 +519,36 @@ describe("fetchUntrustedUrl", () => {
       ).rejects.toMatchObject({ name: "PublicUrlRejectedError", reason });
       expect(calls).toHaveLength(1);
     }
+  });
+
+  it("allows other protocols only for redirect targets requested with GET", async () => {
+    const callsAfter = async (status: number) => {
+      const { calls, doFetch } = recordCalls((url) =>
+        url.startsWith("https:") ? redirectTo("http://next.example.test/", status) : new Response()
+      );
+      await fetchUntrustedUrl(
+        "https://start.example.test/",
+        { method: "POST", body: "x" },
+        { fetch: doFetch, lookup, redirectedGetProtocols: ["http:", "https:"] }
+      ).catch((error) => expect(error.reason).toBe("unsupported-protocol"));
+      return calls.map((call) => call.url);
+    };
+    expect(await callsAfter(302)).toEqual(["https://192.0.2.1/", "http://192.0.2.2/"]);
+    expect(await callsAfter(307)).toEqual(["https://192.0.2.1/"]);
+  });
+
+  it("stops waiting for DNS when the signal aborts", async () => {
+    const { calls, doFetch } = recordCalls(() => redirectTo("https://silent.example.test/"));
+    const silent: LookupFn = (host) =>
+      host === "silent.example.test" ? new Promise(() => {}) : lookup(host);
+    await expect(
+      fetchUntrustedUrl(
+        "https://start.example.test/",
+        { signal: AbortSignal.timeout(50) },
+        { fetch: doFetch, lookup: silent }
+      )
+    ).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(calls).toHaveLength(1);
   });
 
   it("gives up after five redirects", async () => {
