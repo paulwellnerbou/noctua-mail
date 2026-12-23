@@ -184,12 +184,13 @@ function messageForStatus(provider: AssistantProvider, status: number, detail?: 
   if (status === 401 || status === 403) {
     return `${label} rejected the API key. Check it in the assistant settings.`;
   }
-  if (status === 429) {
-    return `${label} is limiting requests, or the account's quota is used up. Try again later.`;
-  }
   if (status >= 500) return `${label} is temporarily unavailable. Try again later.`;
   const reason = detail?.trim().slice(0, MAX_PROVIDER_MESSAGE_LENGTH);
-  return reason ? `${label}: ${reason}` : `${label} answered with an error (HTTP ${status}).`;
+  if (reason) return `${label}: ${reason}`;
+  // Providers use 429 for a short pause and for missing credit alike; only their text tells which.
+  return status === 429
+    ? `${label} is limiting requests, or the account's quota is used up.`
+    : `${label} answered with an error (HTTP ${status}).`;
 }
 
 /** The text the chat shows when the model call fails. */

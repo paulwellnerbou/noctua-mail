@@ -479,6 +479,19 @@ describe("assistant chat", () => {
     expect((await ask({ messages: "nonsense" })).response.status).toBe(400);
   });
 
+  test("passes on why the provider limits requests", async () => {
+    await saveSettings(localSettings());
+    await seedAccount(userId, "a");
+    const outOfCredit = () =>
+      Response.json(
+        { error: { message: "Your credit balance is exhausted.", code: "credit_balance_exhausted" } },
+        { status: 429, headers: { "retry-after-ms": "0" } }
+      );
+    // The SDK repeats a limited request twice before it gives up.
+    script.push(outOfCredit, outOfCredit, outOfCredit);
+    expect((await ask()).text).toContain("Your credit balance is exhausted.");
+  });
+
   test("explains a rejected key and a refusal", async () => {
     await saveSettings(localSettings());
     await seedAccount(userId, "a");
