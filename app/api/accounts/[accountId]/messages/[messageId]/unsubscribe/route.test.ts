@@ -3,7 +3,7 @@ import type { LookupFn } from "@/lib/net/urlSafety";
 import { parseListUnsubscribeUrls, performOneClickUnsubscribe } from "./route";
 
 // These tests cover the SSRF guard around the RFC 8058 one-click POST.
-// `assertPublicUrl` itself is covered exhaustively in lib/net/urlSafety.test.ts;
+// `fetchUntrustedUrl` itself is covered exhaustively in lib/net/urlSafety.test.ts;
 // here we verify the guard is actually *in the path* to `fetch()` and that
 // the rejection shape is wired through correctly.
 
@@ -93,10 +93,11 @@ describe("performOneClickUnsubscribe — request behaviour", () => {
 
   test("issues POST to the validated URL with RFC 8058 body when the host is public", async () => {
     const fetchImpl = mock(async (url: string | URL, init?: RequestInit) => {
-      expect(String(url)).toBe("https://public.example.test/unsub");
+      expect(String(url)).toBe("https://93.184.216.34/unsub");
       expect(init?.method).toBe("POST");
       expect(init?.body).toBe("List-Unsubscribe=One-Click");
       const headers = new Headers(init?.headers);
+      expect(headers.get("Host")).toBe("public.example.test");
       expect(headers.get("Content-Type")).toBe("application/x-www-form-urlencoded");
       return new Response(null, { status: 200 });
     });
@@ -107,6 +108,39 @@ describe("performOneClickUnsubscribe — request behaviour", () => {
     });
     expect(res.ok).toBe(true);
     if (res.ok) expect(res.status).toBe(200);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  test("follows a redirect to another public page", async () => {
+    const fetchImpl = mock(async (url: string | URL) =>
+      String(url).endsWith("/unsub")
+        ? new Response(null, {
+            status: 302,
+            headers: { location: "https://www.example.test/goodbye" }
+          })
+        : new Response(null, { status: 200 })
+    );
+    const res = await performOneClickUnsubscribe("https://public.example.test/unsub", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      lookup: publicLookup
+    });
+    expect(res).toEqual({ ok: true, status: 200 });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  test("does not request a redirect target in the private network", async () => {
+    const fetchImpl = mock(async () =>
+      new Response(null, { status: 307, headers: { location: "https://10.0.0.5/admin" } })
+    );
+    const res = await performOneClickUnsubscribe("https://public.example.test/unsub", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      lookup: publicLookup
+    });
+    expect(res).toEqual({
+      ok: false,
+      status: 400,
+      message: "Unsubscribe URL rejected: private-ip"
+    });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 

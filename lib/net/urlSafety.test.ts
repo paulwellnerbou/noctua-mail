@@ -1,5 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { assertPublicUrl, fetchPublicUrl, isPublicIp, type LookupFn } from "./urlSafety";
+import {
+  assertPublicUrl,
+  fetchPublicUrl,
+  fetchUntrustedUrl,
+  isPublicIp,
+  type LookupFn
+} from "./urlSafety";
 
 describe("isPublicIp — IPv4", () => {
   it("rejects unspecified 0.0.0.0 and the 0.0.0.0/8 range", () => {
@@ -265,16 +271,17 @@ describe("assertPublicUrl — protocols option", () => {
   });
 });
 
-describe("fetchPublicUrl", () => {
-  type Call = { url: string; init: BunFetchRequestInit };
-  const recordCalls = (answer: (url: string) => Response) => {
-    const calls: Call[] = [];
-    const doFetch = async (url: string, init: BunFetchRequestInit) => {
-      calls.push({ url, init });
-      return answer(url);
-    };
-    return { calls, doFetch: doFetch as unknown as typeof fetch };
+type Call = { url: string; init: BunFetchRequestInit };
+const recordCalls = (answer: (url: string) => Response) => {
+  const calls: Call[] = [];
+  const doFetch = async (url: string, init: BunFetchRequestInit) => {
+    calls.push({ url, init });
+    return answer(url);
   };
+  return { calls, doFetch: doFetch as unknown as typeof fetch };
+};
+
+describe("fetchPublicUrl", () => {
   const refuse = () => {
     throw Object.assign(new Error("refused"), { code: "ECONNREFUSED" });
   };
@@ -297,6 +304,7 @@ describe("fetchPublicUrl", () => {
       { url, resolved: ["127.0.0.1"] },
       { method: "POST", headers: { Authorization: "Bearer synthetic" }, body: "question" }
     );
+    expect(response.url).toBe(url.href);
     expect(await response.json()).toEqual({
       host: url.host,
       path: "/v1/chat",
@@ -341,5 +349,136 @@ describe("fetchPublicUrl", () => {
       "refused"
     );
     expect(unreachable.calls).toHaveLength(2);
+  });
+});
+
+describe("fetchUntrustedUrl", () => {
+  const addresses: Record<string, string> = {
+    "start.example.test": "192.0.2.1",
+    "next.example.test": "192.0.2.2",
+    "internal.example.test": "10.0.0.5"
+  };
+  const lookup: LookupFn = async (host) => [{ address: addresses[host] ?? "", family: 4 }];
+  const redirectTo = (location: string, status = 302) =>
+    new Response(null, { status, headers: { location } });
+  const headersOf = (call?: Call) => new Headers(call?.init.headers);
+
+  it("connects to the address of the check, whatever DNS answers afterwards", async () => {
+    const answers = ["192.0.2.1", "127.0.0.1"];
+    const { calls, doFetch } = recordCalls(() => new Response("ok"));
+    const options = {
+      fetch: doFetch,
+      lookup: async () => [{ address: answers.shift() ?? "", family: 4 }]
+    };
+    await fetchUntrustedUrl("https://rebind.example.test/", {}, options);
+    expect(calls.map((call) => call.url)).toEqual(["https://192.0.2.1/"]);
+    expect(answers).toEqual(["127.0.0.1"]);
+
+    await expect(fetchUntrustedUrl("https://rebind.example.test/", {}, options)).rejects.toThrow(
+      "private-ip"
+    );
+    expect(calls).toHaveLength(1);
+  });
+
+  it("checks DNS again when a redirect leads back to the same host", async () => {
+    const answers = ["192.0.2.1", "127.0.0.1"];
+    const { calls, doFetch } = recordCalls(() => redirectTo("/again"));
+    await expect(
+      fetchUntrustedUrl("https://rebind.example.test/", {}, {
+        fetch: doFetch,
+        lookup: async () => [{ address: answers.shift() ?? "", family: 4 }]
+      })
+    ).rejects.toThrow("private-ip");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("follows a redirect to another public host without passing the login on", async () => {
+    const { calls, doFetch } = recordCalls((url) =>
+      url.includes("192.0.2.1") ? redirectTo("https://next.example.test/dav/", 307) : new Response("ok")
+    );
+    const response = await fetchUntrustedUrl(
+      "https://start.example.test/",
+      { method: "PROPFIND", headers: { Authorization: "Basic synthetic", Depth: "0" }, body: "<x/>" },
+      { fetch: doFetch, lookup }
+    );
+    expect(await response.text()).toBe("ok");
+    expect(response.url).toBe("https://next.example.test/dav/");
+    expect(calls[1]).toMatchObject({
+      url: "https://192.0.2.2/dav/",
+      init: { method: "PROPFIND", body: "<x/>", tls: { serverName: "next.example.test" } }
+    });
+    expect(headersOf(calls[1]).get("host")).toBe("next.example.test");
+    expect(headersOf(calls[1]).get("depth")).toBe("0");
+    expect(headersOf(calls[1]).has("authorization")).toBe(false);
+  });
+
+  it("keeps the login for a relative redirect on the same origin", async () => {
+    const { calls, doFetch } = recordCalls((url) =>
+      url.endsWith("/dav") ? redirectTo("/dav/", 301) : new Response("ok")
+    );
+    await fetchUntrustedUrl(
+      "https://start.example.test/dav",
+      { method: "PROPFIND", headers: { Authorization: "Basic synthetic" } },
+      { fetch: doFetch, lookup }
+    );
+    expect(calls[1]).toMatchObject({ url: "https://192.0.2.1/dav/", init: { method: "PROPFIND" } });
+    expect(headersOf(calls[1]).get("authorization")).toBe("Basic synthetic");
+  });
+
+  it("turns a redirected POST into a GET without body, except for 307 and 308", async () => {
+    const methodAfter = async (status: number) => {
+      const { calls, doFetch } = recordCalls((url) =>
+        url.endsWith("/done") ? new Response() : redirectTo("/done", status)
+      );
+      await fetchUntrustedUrl(
+        "https://start.example.test/",
+        { method: "POST", headers: { "Content-Type": "text/plain" }, body: "x" },
+        { fetch: doFetch, lookup }
+      );
+      const { method, body } = calls[1]!.init;
+      return [method, body, headersOf(calls[1]).get("content-type")];
+    };
+    for (const status of [301, 302, 303]) {
+      expect(await methodAfter(status)).toEqual(["GET", undefined, null]);
+    }
+    for (const status of [307, 308]) {
+      expect(await methodAfter(status)).toEqual(["POST", "x", "text/plain"]);
+    }
+  });
+
+  it("never requests a redirect target that is private or has another protocol", async () => {
+    const targets = {
+      "https://internal.example.test/": "private-ip",
+      "https://169.254.169.254/latest/meta-data/": "private-ip",
+      "https://[::ffff:127.0.0.1]/": "private-ip",
+      "http://next.example.test/": "unsupported-protocol"
+    };
+    for (const [target, reason] of Object.entries(targets)) {
+      const { calls, doFetch } = recordCalls(() => redirectTo(target));
+      await expect(
+        fetchUntrustedUrl("https://start.example.test/", {}, { fetch: doFetch, lookup })
+      ).rejects.toMatchObject({ name: "PublicUrlRejectedError", reason });
+      expect(calls).toHaveLength(1);
+    }
+  });
+
+  it("gives up after five redirects", async () => {
+    const { calls, doFetch } = recordCalls(() => redirectTo("/loop"));
+    await expect(
+      fetchUntrustedUrl("https://start.example.test/", {}, { fetch: doFetch, lookup })
+    ).rejects.toThrow("Too many redirects");
+    expect(calls).toHaveLength(6);
+  });
+
+  it("returns the redirect itself when asked to", async () => {
+    const { calls, doFetch } = recordCalls(() => redirectTo("https://internal.example.test/"));
+    const response = await fetchUntrustedUrl(
+      "https://start.example.test/",
+      { redirect: "manual" },
+      { fetch: doFetch, lookup }
+    );
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("https://internal.example.test/");
+    expect(calls).toHaveLength(1);
   });
 });

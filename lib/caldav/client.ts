@@ -2,6 +2,8 @@ import { createDAVClient, type DAVCalendar, type DAVObject } from "tsdav";
 import type { CaldavConfig } from "@/lib/data";
 import {
   assertPublicUrl,
+  fetchUntrustedUrl,
+  PublicUrlRejectedError,
   type AssertPublicUrlRejectionReason,
   type LookupFn
 } from "@/lib/net/urlSafety";
@@ -13,12 +15,10 @@ export type CaldavClient = Awaited<ReturnType<typeof createDAVClient>>;
  * guard. Carries the rejection reason from `assertPublicUrl` so callers
  * (API routes, settings UI) can surface a specific message.
  */
-export class CaldavUrlRejectedError extends Error {
-  readonly reason: AssertPublicUrlRejectionReason;
+export class CaldavUrlRejectedError extends PublicUrlRejectedError {
   constructor(reason: AssertPublicUrlRejectionReason) {
-    super(`CalDAV server URL rejected (${reason})`);
+    super(reason, "CalDAV server URL");
     this.name = "CaldavUrlRejectedError";
-    this.reason = reason;
   }
 }
 
@@ -33,15 +33,11 @@ const CALDAV_ALLOWED_PROTOCOLS = ["http:", "https:"] as const;
 /**
  * SSRF guard for the user-configured CalDAV server URL. Rejects
  * loopback / RFC 1918 / link-local / multicast / IPv6 unique-local hosts
- * (both literal and DNS-resolved) and non-`http(s)` schemes. Must run
- * before handing the URL to `tsdav`, which otherwise issues requests to
- * any reachable host.
+ * (both literal and DNS-resolved) and non-`http(s)` schemes.
  *
- * Residual risk: `fetchRemoteCalendars` and related read/write helpers
- * receive URLs the *server* returned (e.g. calendar hrefs) and pass them
- * through `tsdav` without re-validation. A malicious CalDAV server could
- * reply with a href pointing at a private IP. Re-validating each server-
- * returned href would require wrapping every `tsdav` call; deferred.
+ * `createCaldavClient` checks every request again. Checking the URL up front
+ * is what gives the user a clear message: `tsdav` swallows errors during
+ * service discovery.
  */
 export async function assertSafeCaldavUrl(
   rawUrl: string,
@@ -57,9 +53,22 @@ export async function assertSafeCaldavUrl(
   return result.url;
 }
 
+type CaldavClientOptions = { fetch?: typeof fetch; lookup?: LookupFn };
+
+/**
+ * All requests of the client go through this, including those to redirect
+ * targets and to hrefs the CalDAV server returned.
+ */
+function createGuardedFetch(options?: CaldavClientOptions): typeof fetch {
+  const guarded = (url: string | URL, init?: RequestInit) =>
+    fetchUntrustedUrl(url, init, { ...options, protocols: CALDAV_ALLOWED_PROTOCOLS });
+  // `tsdav` always passes a URL, never a Request.
+  return guarded as typeof fetch;
+}
+
 export async function createCaldavClient(
   config: CaldavConfig,
-  options?: { lookup?: LookupFn }
+  options?: CaldavClientOptions
 ): Promise<CaldavClient> {
   // SSRF guard — `config.url` is user-controlled account settings. Use
   // the parsed/validated URL returned by the guard rather than the raw
@@ -70,7 +79,8 @@ export async function createCaldavClient(
     serverUrl: safeUrl.toString(),
     credentials: { username: config.user, password: config.password },
     authMethod: "Basic",
-    defaultAccountType: "caldav"
+    defaultAccountType: "caldav",
+    fetch: createGuardedFetch(options)
   });
   return client;
 }
@@ -140,7 +150,7 @@ export async function deleteRemoteEvent(
 
 export async function testCaldavConnection(
   config: Pick<CaldavConfig, "url" | "user" | "password">,
-  options?: { lookup?: LookupFn }
+  options?: CaldavClientOptions
 ): Promise<{ ok: true; calendars: { displayName?: string; url: string }[] } | { ok: false; message: string }> {
   try {
     const client = await createCaldavClient({ ...config, url: config.url }, options);

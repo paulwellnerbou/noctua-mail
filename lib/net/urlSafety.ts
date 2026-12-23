@@ -189,6 +189,9 @@ const UNREACHABLE_CODES = new Set(["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH"
  * Requests a URL that `assertPublicUrl` accepted from the very addresses it
  * checked. A plain `fetch` resolves the name again, and a hostile DNS server
  * can answer that second query with a private address.
+ *
+ * Never follows a redirect, because its target is unchecked: it fails, or
+ * returns the redirect itself with `redirect: "manual"`.
  */
 export async function fetchPublicUrl(
   { url, resolved }: PublicUrl,
@@ -200,7 +203,7 @@ export async function fetchPublicUrl(
   const pinnedInit: BunFetchRequestInit = {
     ...init,
     headers,
-    redirect: "error",
+    redirect: init.redirect === "manual" ? "manual" : "error",
     // The certificate must still belong to the name, not to the address.
     ...(isIP(url.hostname.replace(/^\[|\]$/g, "")) ? {} : { tls: { serverName: url.hostname } })
   };
@@ -211,7 +214,10 @@ export async function fetchPublicUrl(
     const pinned = new URL(url);
     pinned.hostname = isIP(address) === 6 ? `[${address}]` : address;
     try {
-      return await doFetch(pinned.href, pinnedInit);
+      const response = await doFetch(pinned.href, pinnedInit);
+      // Callers resolve relative links against this, so it must name the host, not the address.
+      Object.defineProperty(response, "url", { value: url.href });
+      return response;
     } catch (error) {
       // Only a connection that never came about may be repeated: the request could cost money.
       if (!UNREACHABLE_CODES.has((error as { code?: string }).code ?? "")) throw error;
@@ -219,4 +225,61 @@ export async function fetchPublicUrl(
     }
   }
   throw failure;
+}
+
+export class PublicUrlRejectedError extends Error {
+  readonly reason: AssertPublicUrlRejectionReason;
+  constructor(reason: AssertPublicUrlRejectionReason, subject = "URL") {
+    super(`${subject} rejected (${reason})`);
+    this.name = "PublicUrlRejectedError";
+    this.reason = reason;
+  }
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 5;
+
+/** The request for the next hop, changed the way the fetch standard prescribes. */
+function redirectedInit(init: RequestInit, status: number, from: URL, to: URL): RequestInit {
+  const headers = new Headers(init.headers);
+  if (from.origin !== to.origin) {
+    for (const name of ["authorization", "cookie", "proxy-authorization"]) headers.delete(name);
+  }
+  const method = (init.method ?? "GET").toUpperCase();
+  const becomesGet =
+    status === 303 ? method !== "GET" && method !== "HEAD" : status < 303 && method === "POST";
+  if (!becomesGet) return { ...init, headers };
+  for (const name of [...headers.keys()]) {
+    if (name.startsWith("content-")) headers.delete(name);
+  }
+  return { ...init, headers, method: "GET", body: undefined };
+}
+
+/**
+ * Drop-in for `fetch` with an untrusted URL: checks the URL and every redirect
+ * target with `assertPublicUrl` and connects only to the checked addresses.
+ * Throws `PublicUrlRejectedError` when a check fails.
+ */
+export async function fetchUntrustedUrl(
+  rawUrl: string | URL,
+  init: RequestInit = {},
+  options: { lookup?: LookupFn; protocols?: readonly string[]; fetch?: typeof fetch } = {}
+): Promise<Response> {
+  const redirect = init.redirect ?? "follow";
+  let target = String(rawUrl);
+  let request: RequestInit = { ...init, redirect: redirect === "follow" ? "manual" : redirect };
+  for (let redirects = 0; ; redirects += 1) {
+    const checked = await assertPublicUrl(target, options);
+    if (!checked.ok) throw new PublicUrlRejectedError(checked.reason);
+    const response = await fetchPublicUrl(checked, request, options.fetch);
+    const location = response.headers.get("location");
+    if (redirect !== "follow" || !REDIRECT_STATUSES.has(response.status) || !location) {
+      return response;
+    }
+    await response.body?.cancel();
+    if (redirects === MAX_REDIRECTS) throw new Error("Too many redirects");
+    const next = new URL(location, checked.url);
+    request = redirectedInit(request, response.status, checked.url, next);
+    target = next.href;
+  }
 }
