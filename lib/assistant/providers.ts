@@ -7,6 +7,8 @@ export type AssistantProviderInfo = {
   /** Preselected model; providers without one ask for a choice. */
   defaultModel: string;
   keyHint: string;
+  /** What the user should know about the provider's handling of their mail. */
+  dataNote?: string;
 };
 
 export const ASSISTANT_PROVIDERS: AssistantProviderInfo[] = [
@@ -19,14 +21,16 @@ export const ASSISTANT_PROVIDERS: AssistantProviderInfo[] = [
   {
     id: "openai",
     label: "OpenAI",
-    defaultModel: "",
+    defaultModel: "gpt-6.2-sol",
     keyHint: "From your OpenAI Platform account."
   },
   {
     id: "google",
     label: "Google Gemini",
-    defaultModel: "",
-    keyHint: "From Google AI Studio."
+    defaultModel: "gemini-helium",
+    keyHint: "From Google AI Studio.",
+    dataNote:
+      "Without billing on your Google project, Google may use your mail to improve its products, and people may read it. This does not apply in the EEA, Switzerland and the UK."
   },
   {
     id: "openai-compatible",

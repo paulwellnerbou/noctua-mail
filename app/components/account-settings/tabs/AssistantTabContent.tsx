@@ -294,6 +294,7 @@ export default function AssistantTabContent({
             bills your account for the usage. The assistant can only read; it cannot send, move or
             delete mail.
           </Callout.Text>
+          {provider.dataNote && <Callout.Text>{provider.dataNote}</Callout.Text>}
         </Callout.Root>
       </Flex>
 
