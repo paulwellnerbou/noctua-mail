@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Button, Callout, Flex, Select, Switch, Text, TextField } from "@radix-ui/themes";
+import { Button, Callout, Flex, Link, Select, Switch, Text, TextField } from "@radix-ui/themes";
 import { Bot, CheckCircle, Info, XCircle } from "lucide-react";
 import Field from "@/app/components/account-settings/Field";
 import PasswordField from "@/app/components/PasswordField";
@@ -200,7 +200,18 @@ export default function AssistantTabContent({
 
         <Field
           label="API key"
-          hint={`${provider.keyHint} Stored encrypted and never sent back to the browser.`}
+          hint={
+            <>
+              {provider.keyUrl ? (
+                <Link href={provider.keyUrl} target="_blank" rel="noreferrer">
+                  {provider.keyHint}
+                </Link>
+              ) : (
+                provider.keyHint
+              )}
+              . Stored encrypted and never sent back to the browser.
+            </>
+          }
         >
           <PasswordField
             aria-label="API key"
@@ -294,6 +305,7 @@ export default function AssistantTabContent({
             bills your account for the usage. The assistant can only read; it cannot send, move or
             delete mail.
           </Callout.Text>
+          {provider.dataNote && <Callout.Text>{provider.dataNote}</Callout.Text>}
         </Callout.Root>
       </Flex>
 

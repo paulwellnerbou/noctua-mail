@@ -3,7 +3,7 @@ import { Flex, Text } from "@radix-ui/themes";
 
 type FieldProps = {
   label: string;
-  hint?: string;
+  hint?: ReactNode;
   children: ReactNode;
 };
 
