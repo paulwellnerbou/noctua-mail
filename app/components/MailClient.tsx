@@ -208,7 +208,7 @@ import TopBar from "./mailclient/TopBar";
 import BottomStatusBar from "./mailclient/status/BottomStatusBar";
 import CalendarSidebarPanel from "./calendar/CalendarSidebarPanel";
 import SidePanelSlot from "./mailclient/SidePanelSlot";
-import { useFittedListWidth } from "./mailclient/sidePanelLayout";
+import { DEFAULT_SIDE_PANEL_WIDTH, useFittedColumns } from "./mailclient/sidePanelLayout";
 import { useCaldavSync } from "./mailclient/useCaldavSync";
 import { type UndoMoveTarget } from "./mailclient/useMessageMoveActions";
 import type {
@@ -373,6 +373,7 @@ export default function MailClient({
   const [listWidth, setListWidth] = useState(840);
   const [dragging, setDragging] = useState<"left" | "list" | null>(null);
   const [sidePanel, setSidePanel] = useState<"calendar" | "assistant" | null>(null);
+  const [sidePanelWidth, setSidePanelWidth] = useState(DEFAULT_SIDE_PANEL_WIDTH);
   // Once opened, the assistant stays mounted while hidden, so its conversation survives.
   const [assistantMounted, setAssistantMounted] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -697,10 +698,11 @@ export default function MailClient({
   const threadMessagesRef = useRef<Message[]>([]);
   const currentKeyRef = useRef("");
   const [, setRelativeTimeCounter] = useState(0);
-  const shownListWidth = useFittedListWidth({
+  const { listWidth: shownListWidth, sidePanelWidth: shownSidePanelWidth } = useFittedColumns({
     listWidth,
     foldersWidth: leftWidth,
-    sidePanelOpen: sidePanel !== null
+    sidePanelOpen: sidePanel !== null,
+    sidePanelWidth
   });
   const listIsNarrow = shownListWidth < 360;
   // searchFields, searchBadges, activeVirtualFolderId, and virtual folder counts moved to useSearchState hook
@@ -5696,7 +5698,7 @@ export default function MailClient({
         />
 
         {sidePanel === "calendar" && activeAccountId && (
-          <SidePanelSlot>
+          <SidePanelSlot width={shownSidePanelWidth} onWidthChange={setSidePanelWidth}>
             <CalendarSidebarPanel
               accountId={activeAccountId}
               accounts={accounts}
@@ -5709,7 +5711,11 @@ export default function MailClient({
         )}
 
         {assistantMounted && (
-          <SidePanelSlot hidden={sidePanel !== "assistant"}>
+          <SidePanelSlot
+            hidden={sidePanel !== "assistant"}
+            width={shownSidePanelWidth}
+            onWidthChange={setSidePanelWidth}
+          >
             <AssistantPanel
               accounts={accounts}
               active={sidePanel === "assistant" && !manageOpen}
