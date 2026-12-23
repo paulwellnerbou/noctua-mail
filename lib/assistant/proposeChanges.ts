@@ -7,6 +7,7 @@ import {
   changedProperty,
   getUndo,
   isTopicChange,
+  toTopicLabel,
   type MailChange,
   type MailChangeAction,
   type ProposeChangesOutput
@@ -54,12 +55,15 @@ async function prepareForAccount(
   ]);
 
   const resolveTarget = ({ action, target }: ChangeRequest) => {
-    if (isTopicChange({ action })) return findTopic(topics, target);
+    if (isTopicChange({ action })) {
+      const topic = toTopicLabel(findTopic(topics, target));
+      return { id: topic.id, name: topic.name, topic };
+    }
     if (action !== "move") return undefined;
     const folder = foldersById.get(target ?? "");
     if (!folder) throw new Error(`Unknown folder id "${target ?? ""}". Use an id from list_folders.`);
     if (isDraftsFolder(folder.id, folders)) throw new Error("Mail cannot be moved to the drafts.");
-    return { id: folder.id, name: describeFolder(folder.id) };
+    return { id: folder.id, name: describeFolder(folder.id), topic: undefined };
   };
 
   const output: ProposeChangesOutput = { changes: [], unchanged: 0 };
@@ -84,10 +88,11 @@ async function prepareForAccount(
       if (earlier) throw new Error(`Contradicting changes for the mail "${mailId}".`);
       actionByProperty.set(property, wanted);
 
+      const mailTopics = topicsByThreadId.get(mail.threadId) ?? [];
       const isNeeded = getUndo(change, {
         folderId: mail.folderId,
         flags: mail.flags ?? [],
-        topicIds: (topicsByThreadId.get(mail.threadId) ?? []).map((topic) => topic.id)
+        topicIds: mailTopics.map((topic) => topic.id)
       });
       if (!isNeeded) {
         output.unchanged += 1;
@@ -99,9 +104,11 @@ async function prepareForAccount(
           messageId: mail.messageId,
           subject: mail.subject,
           from: mail.from,
-          folder: describeFolder(mail.folderId)
+          folder: describeFolder(mail.folderId),
+          topics: mailTopics.map(toTopicLabel)
         },
-        targetName: target?.name
+        targetName: target?.name,
+        targetTopic: target?.topic
       });
     }
   }

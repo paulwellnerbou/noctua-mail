@@ -19,6 +19,7 @@ import AssistantMarkdown from "./AssistantMarkdown";
 import MailChangesCard from "./MailChangesCard";
 import {
   collectMails,
+  collectTopics,
   describeChatError,
   describeEnd,
   describeRunningStep,
@@ -57,6 +58,8 @@ type Props = {
   onClose: () => void;
   onOpenSettings: () => void;
   onOpenMail: (messageId: string, accountId: string) => void;
+  /** Shows the mails with a topic. */
+  onOpenTopic: (topicId: string, accountId: string) => void;
   /** Called with the Message-IDs of mails right before they are moved, in any account. */
   onBeforeMove: (messageIds: string[]) => void;
   /** Called after the user applied or undid changes, possibly in other accounts too. */
@@ -70,6 +73,7 @@ export default function AssistantPanel({
   onClose,
   onOpenSettings,
   onOpenMail,
+  onOpenTopic,
   onBeforeMove,
   onMailChanged
 }: Props) {
@@ -108,6 +112,7 @@ export default function AssistantPanel({
   const followsEndRef = useRef(true);
 
   const mails = useMemo(() => collectMails(messages), [messages]);
+  const topics = useMemo(() => collectTopics(messages), [messages]);
   const usableAccounts = accounts.filter(
     (account) => !settings?.excludedAccountIds.includes(account.id)
   );
@@ -186,8 +191,10 @@ export default function AssistantPanel({
                 key={index}
                 text={part.text}
                 mails={mails}
+                topics={topics}
                 accountLabel={accountLabel}
                 onOpenMail={onOpenMail}
+                onOpenTopic={onOpenTopic}
               />
             );
           }

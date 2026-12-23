@@ -1,8 +1,13 @@
 // Runs only under `bun run test:dom`, which preloads happy-dom.
 import { afterEach, describe, expect, test } from "bun:test";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
-import type { MailChange, MailUpdates, ProposeChangesOutput } from "@/lib/assistant/changes";
+import type {
+  MailChange,
+  MailUpdates,
+  ProposeChangesOutput,
+  TopicLabel
+} from "@/lib/assistant/changes";
 import {
   ASSISTANT_CHANGES_PATH,
   ASSISTANT_CHAT_PATH,
@@ -38,6 +43,9 @@ const mail = {
   to: "two@example.test",
   subject: "Contract"
 };
+
+const travel: TopicLabel = { id: "travel-1", name: "Travel", color: "teal" };
+const work: TopicLabel = { id: "work-1", name: "Work", color: "purple" };
 
 const searchResult = {
   mails: [mail],
@@ -106,6 +114,7 @@ function renderPanel(
         onClose={() => {}}
         onOpenSettings={() => (settingsOpened += 1)}
         onOpenMail={(messageId, accountId) => opened.push([messageId, accountId])}
+        onOpenTopic={(topicId, accountId) => opened.push([topicId, accountId])}
         onBeforeMove={(messageIds) => log.push(messageIds.join())}
         onMailChanged={(updates) => mailUpdates.push(updates)}
       />
@@ -142,6 +151,26 @@ describe("AssistantPanel", () => {
     expect(view.requests[0]?.accountId).toBeUndefined();
     expect(typeof view.requests[0]?.timeZone).toBe("string");
     expect(await screen.findByText("Looked at 1 mail")).toBeTruthy();
+  });
+
+  test("shows topics in the answer as badges that open their mails", async () => {
+    const output = { ...searchResult, mails: [{ ...mail, topics: [travel] }] };
+    const view = renderPanel(configured, () =>
+      answerStream(
+        "In [travel](topic:acc-2), not in [Travel](topic:acc-1) or [Other](topic:acc-2).",
+        "search_mail",
+        output
+      )
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Important" }));
+    const badge = await screen.findByRole("button", {
+      name: "Show mails with the topic Travel in two@example.test"
+    });
+    expect(badge.querySelector("[data-accent-color=teal]")).toBeTruthy();
+    fireEvent.click(badge);
+    expect(view.opened).toEqual([["travel-1", "acc-2"]]);
+    expect(view.container.textContent).toContain("In Travel, not in Travel or Other.");
+    expect(screen.queryByRole("button", { name: /Other/ })).toBeNull();
   });
 
   test("renders neither images nor web links nor HTML from an answer", async () => {
@@ -213,7 +242,7 @@ describe("AssistantPanel", () => {
       unchanged: 0,
       changes: ["One", "Two", "Three"].map((subject) => ({
         change: move(subject),
-        mail: { messageId: `<${subject}@example.test>`, subject, from: "a@example.test", folder: "Inbox" },
+        mail: { messageId: `<${subject}@example.test>`, subject, from: "a@example.test", folder: "Inbox", topics: [] },
         targetName: "Bills"
       }))
     };
@@ -234,7 +263,7 @@ describe("AssistantPanel", () => {
         return Response.json({ ok: true, results, updates });
       });
       fireEvent.click(await screen.findByRole("button", { name: "Sort my inbox" }));
-      await screen.findByText("Move to Bills");
+      await screen.findByRole("group", { name: "Move to Bills" });
       expect(applied).toEqual([]);
 
       fireEvent.click(screen.getByRole("checkbox", { name: "Include Two" }));
@@ -303,6 +332,42 @@ describe("AssistantPanel", () => {
       const sent = view.requests[1]?.messages as Array<{ role: string; parts: unknown[] }>;
       expect(sent.map(({ role }) => role)).toEqual(["user", "assistant"]);
       expect(JSON.stringify(sent[1]?.parts.at(-1))).toContain('"status":"done"');
+    });
+
+    test("groups mails under what happens to them, with the badges of topics and states", async () => {
+      const entry = (subject: string, change: Partial<ProposeChangesOutput["changes"][number]>) => ({
+        change: { ...move(subject), target: undefined },
+        mail: {
+          messageId: `<${subject}@example.test>`,
+          subject,
+          from: "a@example.test",
+          folder: "Inbox",
+          topics: [travel, work]
+        },
+        ...change
+      });
+      const removal = { ...move("One", travel.id), action: "remove_topic" as const };
+      const todo = { ...move("Two"), action: "mark_todo" as const, target: undefined };
+      const mixed: ProposeChangesOutput = {
+        unchanged: 0,
+        changes: [
+          entry("One", { change: removal, targetName: "Travel", targetTopic: travel }),
+          entry("Two", { change: todo })
+        ]
+      };
+      renderPanel(configured, () => answerStream("Please check.", "propose_changes", mixed));
+      fireEvent.click(await screen.findByRole("button", { name: "Sort my inbox" }));
+
+      const topicGroup = within(await screen.findByRole("group", { name: "Remove topic Travel" }));
+      expect(topicGroup.getByText("1 mail")).toBeTruthy();
+      expect(topicGroup.getAllByText("Travel")).toHaveLength(1);
+      expect(topicGroup.getByText("Travel").getAttribute("data-accent-color")).toBe("teal");
+      expect(topicGroup.getByText("Work").getAttribute("data-accent-color")).toBe("purple");
+
+      const todoGroup = within(screen.getByRole("group", { name: "Mark as To-Do" }));
+      expect(todoGroup.getByText("Travel")).toBeTruthy();
+      fireEvent.click(todoGroup.getByRole("checkbox", { name: "Include all: Mark as To-Do" }));
+      expect(screen.getByRole("button", { name: "Apply 1 change" })).toBeTruthy();
     });
 
     test("ticks a whole group and keeps the card open when applying fails", async () => {

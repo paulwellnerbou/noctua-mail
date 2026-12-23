@@ -3681,6 +3681,11 @@ export default function MailClient({
     ]
   );
 
+  const showTopic = (topicId: string) => {
+    setQuery(`topic:${topicId}`);
+    setSearchScope("all");
+  };
+
   const searchByCalendarInviteUid = (eventUid: string) => {
     const normalizedUid = eventUid.trim().replace(/"/g, "");
     if (!normalizedUid) return;
@@ -3719,6 +3724,11 @@ export default function MailClient({
     void resolveMessageByExternalMessageId(messageId, activeAccountId).then((resolved) => {
       if (resolved) openMessageInPane(resolved);
     });
+  };
+
+  const handleOpenAssistantTopic = async (topicId: string, accountId: string) => {
+    if (accountId !== activeAccountId && !(await switchAccount(accountId))) return;
+    showTopic(topicId);
   };
 
   const renderQuickActions = (
@@ -5452,8 +5462,7 @@ export default function MailClient({
             if (current === topicId) {
               setQuery("");
             } else {
-              setQuery(`topic:${topicId}`);
-              setSearchScope("all");
+              showTopic(topicId);
             }
           }}
           rootFolders={rootFolders}
@@ -5745,6 +5754,7 @@ export default function MailClient({
                 if (currentAccount) startEditAccount(currentAccount, "assistant");
               }}
               onOpenMail={handleOpenCalendarMessage}
+              onOpenTopic={(topicId, accountId) => void handleOpenAssistantTopic(topicId, accountId)}
               // A moved mail gets a new UID and would otherwise be announced as new.
               onBeforeMove={seedNotificationDedupKeys}
               onMailChanged={handleAssistantChanges}

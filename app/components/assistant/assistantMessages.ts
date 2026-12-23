@@ -1,6 +1,6 @@
 import { isToolUIPart } from "ai";
 import type { AssistantUIMessage } from "@/lib/assistant/chat";
-import type { ProposeChangesOutput } from "@/lib/assistant/changes";
+import type { ProposeChangesOutput, TopicLabel } from "@/lib/assistant/changes";
 import type { AssistantMailRow } from "@/lib/assistant/mailTools";
 import { isDecided } from "./mailChangeGroups";
 
@@ -26,6 +26,42 @@ export function collectMails(messages: AssistantUIMessage[]) {
     part.output.mails.forEach((mail) => mails.set(mailKey(mail.accountId, mail.id), mail));
   }
   return mails;
+}
+
+/** Names a topic in answers. The model writes only its name and its account. */
+export const topicKey = (accountId: string, name: string) =>
+  `${accountId}/${name.trim().toLowerCase()}`;
+
+/**
+ * The topics the tools returned, by `topicKey`. Only these become badges in an
+ * answer. Null marks a name that several topics of the account share.
+ */
+export function collectTopics(messages: AssistantUIMessage[]) {
+  const topicsByKey = new Map<string, TopicLabel | null>();
+  const add = (accountId: string, topics: Array<TopicLabel | undefined> = []) =>
+    topics.forEach((topic) => {
+      if (!topic) return;
+      const key = topicKey(accountId, topic.name);
+      const known = topicsByKey.get(key);
+      const isShared = known === null || (known && known.id !== topic.id);
+      topicsByKey.set(key, isShared ? null : topic);
+    });
+  for (const part of messages.flatMap((message) => message.parts)) {
+    if (!isToolUIPart(part) || part.state !== "output-available") continue;
+    if (part.type === "tool-list_topics") {
+      part.output.accounts.forEach(({ accountId, topics }) => add(accountId, topics));
+    } else if (part.type === "tool-search_mail" || part.type === "tool-read_mail") {
+      part.output.mails.forEach((mail) => {
+        add(mail.accountId, mail.topics);
+        add(mail.accountId, mail.suggestedTopics);
+      });
+    } else if (part.type === "tool-propose_changes") {
+      part.output.changes.forEach(({ change, mail, targetTopic }) =>
+        add(change.accountId, [...mail.topics, targetTopic])
+      );
+    }
+  }
+  return topicsByKey;
 }
 
 /** The changes a part proposes, if it is a proposal with something to change. */

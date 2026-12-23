@@ -6,22 +6,9 @@ import type {
   ProposedChange
 } from "@/lib/assistant/changes";
 
-const LABELS: Record<MailChangeAction, string> = {
-  move: "Move to",
-  add_topic: "Add topic",
-  remove_topic: "Remove topic",
-  mark_read: "Mark as read",
-  mark_unread: "Mark as unread",
-  flag: "Flag",
-  unflag: "Remove flag",
-  mark_todo: "Mark as to-do",
-  mark_done: "Mark as done",
-  clear_todo: "Clear to-do"
-};
-
-export type ChangeGroup = {
+export type ChangeGroup = Pick<ProposedChange, "targetName" | "targetTopic"> & {
   key: string;
-  label: string;
+  action: MailChangeAction;
   accountId: string;
   /** Positions in the proposal. */
   indexes: number[];
@@ -30,11 +17,13 @@ export type ChangeGroup = {
 /** Puts the changes that do the same in one account together, in the order of the proposal. */
 export function groupChanges(changes: ProposedChange[]): ChangeGroup[] {
   const groups = new Map<string, ChangeGroup>();
-  changes.forEach(({ change: { accountId, action, target }, targetName }, index) => {
+  changes.forEach(({ change: { accountId, action, target }, targetName, targetTopic }, index) => {
     const key = JSON.stringify([accountId, action, target]);
     const group = groups.get(key) ?? {
       key,
-      label: [LABELS[action], targetName].filter(Boolean).join(" "),
+      action,
+      targetName,
+      targetTopic,
       accountId,
       indexes: []
     };

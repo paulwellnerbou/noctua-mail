@@ -86,6 +86,19 @@
   border-radius: 2px;
 }
 
+.topicLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.topicLink:focus-visible {
+  outline: 2px solid var(--accent-8);
+  border-radius: 3px;
+}
+
 .accountTag {
   margin-left: 5px;
   color: var(--muted);
@@ -108,23 +121,67 @@
 .changes {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-2);
 }
 
+/* As high as a badge, so that all parts of the first line are centred on it. */
 .changeGroup {
+  --heading-line: 20px;
   display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 4px;
+  align-items: flex-start;
+  gap: 8px;
 }
 
+.changeGroupCheckbox {
+  display: flex;
+  align-items: center;
+  height: var(--heading-line);
+}
+
+.changeHeading {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.changeAction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-height: var(--heading-line);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.changeAction > * {
+  max-width: 100%;
+}
+
+.changeHeading .accountTag {
+  display: block;
+  margin-left: 0;
+}
+
+.changeCount {
+  flex-shrink: 0;
+  line-height: var(--heading-line);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.folderIcon {
+  flex-shrink: 0;
+}
+
+/* The line starts below the middle of the 14px checkbox in the heading. */
 .changeList {
-  margin: 0;
-  padding: 0;
+  margin: 5px 0 0 6px;
+  padding: 0 0 0 15px;
+  border-left: 2px solid var(--group-color, var(--gray-8));
   list-style: none;
 }
 
@@ -155,6 +212,10 @@
 }
 
 .changeSource {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 5px;
   color: var(--muted);
   font-size: 11px;
 }

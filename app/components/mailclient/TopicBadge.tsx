@@ -5,11 +5,12 @@ import { getTopicDisplayName } from "./topicPresentation";
 import badgeStyles from "./message/MessageBadge.module.css";
 
 type TopicBadgeProps = {
-  topic: Topic;
+  topic: Pick<Topic, "name" | "shortName" | "color">;
   showText?: boolean;
   size?: "1" | "2" | "3";
   onClick?: () => void;
   preferShortName?: boolean;
+  title?: string;
 };
 
 export default function TopicBadge({
@@ -17,7 +18,8 @@ export default function TopicBadge({
   showText = true,
   size = "1",
   onClick,
-  preferShortName = false
+  preferShortName = false,
+  title = topic.name
 }: TopicBadgeProps) {
   const displayName = getTopicDisplayName(topic, { preferShortName });
   return (
@@ -26,7 +28,7 @@ export default function TopicBadge({
       variant="soft"
       color={topicColorToScale(topic.color) as any}
       className={badgeStyles.badge}
-      title={topic.name}
+      title={title}
       aria-label={topic.name}
       style={onClick ? { cursor: "pointer" } : undefined}
       onClick={onClick}
