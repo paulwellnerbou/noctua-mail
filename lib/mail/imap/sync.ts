@@ -10,7 +10,6 @@
 // parsing, category classification, watermark maintenance) stay co-located
 // with their callers in this file.
 
-import { convert as htmlToTextConvert } from "html-to-text";
 import { decodeHTMLStrict } from "entities";
 import type { Account, Folder, Message } from "@/lib/data";
 import {
@@ -28,6 +27,7 @@ import {
   parseMailForCategorization,
   type CategoryLinearModel
 } from "@/lib/mail/categorization";
+import { htmlMailToText } from "@/lib/mail/htmlMailToText";
 import { buildImapMessageRowId } from "@/lib/messageIds";
 import { getImapLogger, logImapOp } from "@/lib/mail/imapLogger";
 import { ImapFlow } from "imapflow";
@@ -504,16 +504,7 @@ async function parseImapMessage(
     new Date();
   const dateValue = resolvedDate.getTime();
   const date = new Date(dateValue).toLocaleString();
-  const htmlToText = (value: string) =>
-    normalizePreviewWhitespace(
-      htmlToTextConvert(value, {
-        wordwrap: false,
-        selectors: [
-          { selector: "img", format: "skip" },
-          { selector: "a", options: { ignoreHref: true } }
-        ]
-      })
-    );
+  const htmlToText = (value: string) => normalizePreviewWhitespace(htmlMailToText(value));
   const buildPreview = (value: string) => {
     const baseValue = /<[^>]+>/i.test(value) ? htmlToText(value) : value;
     const normalized = normalizePreviewWhitespace(decodeHTMLStrict(baseValue));

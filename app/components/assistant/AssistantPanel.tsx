@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import { Button, Callout, Flex, Heading, Select, Spinner, Text, TextArea } from "@radix-ui/themes";
@@ -62,7 +62,11 @@ export default function AssistantPanel({
   onOpenSettings,
   onOpenMail
 }: Props) {
-  const { settings, error: settingsError } = useAssistantSettings(apiFetch, active);
+  const {
+    settings,
+    error: settingsError,
+    current: settingsCurrent
+  } = useAssistantSettings(apiFetch, active);
   const [transport] = useState(
     () =>
       new DefaultChatTransport<AssistantUIMessage>({
@@ -96,23 +100,33 @@ export default function AssistantPanel({
     if (list && followsEndRef.current) list.scrollTop = list.scrollHeight;
   }, [messages, status, error]);
 
+  const startOver = useCallback(() => {
+    void stop();
+    clearError();
+    setMessages([]);
+  }, [stop, clearError, setMessages]);
+
+  // Every question sends the earlier mails along, so a conversation must not
+  // outlive a change of who receives them or of the accounts they may come from.
+  const dataFlow =
+    settings &&
+    JSON.stringify([settings.provider, settings.baseUrl, settings.excludedAccountIds]);
+  const dataFlowRef = useRef(dataFlow);
+  useEffect(() => {
+    if (dataFlowRef.current && dataFlowRef.current !== dataFlow) startOver();
+    dataFlowRef.current = dataFlow;
+  }, [dataFlow, startOver]);
+
   const requestOptions = () => ({
     body: { accountId: scopeAccount?.id, timeZone: resolveDeviceCalendarTimeZone() }
   });
 
   const ask = (question: string) => {
     const text = question.trim();
-    if (!text || running) return;
+    if (!text || running || !settingsCurrent) return;
     followsEndRef.current = true;
     setInput("");
     void sendMessage({ text }, requestOptions());
-  };
-
-  const startOver = () => {
-    void stop();
-    clearError();
-    setMessages([]);
-    inputRef.current?.focus();
   };
 
   const accountLabel = (accountId: string) => {
@@ -163,7 +177,7 @@ export default function AssistantPanel({
   const runningStep = running ? describeRunningStep(messages.at(-1)) : "";
 
   const renderBody = () => {
-    if (!settings) {
+    if (!settings || settingsError) {
       return (
         <Flex direction="column" gap="3" p="4">
           <Text size="2" color={settingsError ? "red" : "gray"}>
@@ -233,6 +247,7 @@ export default function AssistantPanel({
                   size="1"
                   variant="soft"
                   color="red"
+                  disabled={!settingsCurrent}
                   onClick={() => void regenerate(requestOptions())}
                 >
                   Try again
@@ -327,7 +342,10 @@ export default function AssistantPanel({
               variant="ghost"
               color="gray"
               tooltip="New conversation"
-              onClick={startOver}
+              onClick={() => {
+                startOver();
+                inputRef.current?.focus();
+              }}
             >
               <MessageSquarePlus size={14} />
             </TooltipIconButton>

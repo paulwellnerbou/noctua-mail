@@ -4,7 +4,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { APICallError, RetryError, type LanguageModel } from "ai";
 import { getAssistantProviderInfo, type AssistantProvider } from "@/lib/assistant/providers";
-import { assertPublicUrl, type LookupFn } from "@/lib/net/urlSafety";
+import { assertPublicUrl, fetchPublicUrl, type LookupFn } from "@/lib/net/urlSafety";
 
 const LIST_MODELS_TIMEOUT_MS = 15_000;
 const MAX_PROVIDER_MESSAGE_LENGTH = 300;
@@ -49,25 +49,24 @@ type FetchOptions = { fetch?: typeof fetch; lookup?: LookupFn };
  */
 function createGuardedFetch(options: FetchOptions): typeof fetch {
   const doFetch = options.fetch ?? fetch;
-  const guarded = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const rawUrl = input instanceof Request ? input.url : String(input);
-    if (!arePrivateServersAllowed()) {
-      const result = await assertPublicUrl(rawUrl, {
-        lookup: options.lookup,
-        protocols: ["http:", "https:"]
-      });
-      if (!result.ok) {
-        throw new AssistantError(
-          result.reason === "private-ip"
-            ? "The server URL points to a private network address, which this Noctua server does not allow."
-            : "The server URL could not be resolved. Check the address.",
-          400
-        );
-      }
+  const guarded = async (url: string | URL, init?: RequestInit) => {
+    if (arePrivateServersAllowed()) return doFetch(url, { ...init, redirect: "error" });
+    const result = await assertPublicUrl(String(url), {
+      lookup: options.lookup,
+      protocols: ["http:", "https:"]
+    });
+    if (!result.ok) {
+      throw new AssistantError(
+        result.reason === "private-ip"
+          ? "The server URL points to a private network address, which this Noctua server does not allow."
+          : "The server URL could not be resolved. Check the address.",
+        400
+      );
     }
-    return doFetch(input, { ...init, redirect: "error" });
+    return fetchPublicUrl(result, init, doFetch);
   };
-  return Object.assign(guarded, { preconnect: doFetch.preconnect });
+  // The callers are the provider SDK and the model list, and both pass a URL, never a Request.
+  return guarded as typeof fetch;
 }
 
 export function createAssistantModel(

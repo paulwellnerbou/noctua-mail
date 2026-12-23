@@ -3,6 +3,7 @@ import { z } from "zod";
 import { enrichMessagesWithThreadTopics } from "@/app/api/_helpers/enrichMessagesWithThreadTopics";
 import { fromCalendarTimeZoneWallDate } from "@/lib/calendarTimezones";
 import type { Account, Attachment, Folder, Message } from "@/lib/data";
+import { htmlMailToText } from "@/lib/mail/htmlMailToText";
 import { hasDoneFlag, hasTodoFlag } from "@/lib/messageFlags";
 import { getFolders, getMessageById, listMessages, listThreadMessages } from "@/lib/serverDb";
 import { getFolderSpecialKind, isDraftsFolder, isSpamFolder, isTrashFolder } from "@/lib/specialFolders";
@@ -38,6 +39,8 @@ export type AssistantMailRow = {
   suggestedTopics?: string[];
   body?: string;
   bodyTruncated?: boolean;
+  /** Set when there is no text to read, for example in a mail made of images. */
+  noText?: boolean;
 };
 
 export type SearchMailOutput = {
@@ -270,7 +273,8 @@ export function createMailTools({
     read_mail: tool({
       description:
         `Returns the full text of up to ${MAX_READ_MESSAGES} mails of one account, or with wholeThread the conversations they belong to. ` +
-        "Long texts are cut (bodyTruncated); `omitted` counts mails left out for length.",
+        "Long texts are cut (bodyTruncated); `omitted` counts mails left out for length. " +
+        "noText marks mails without readable text, for example made of images only: say so instead of guessing.",
       inputSchema: z.object({
         accountId: z.string(),
         ids: z.array(z.string()).min(1).max(MAX_READ_MESSAGES).describe("Mail ids from search_mail."),
@@ -292,14 +296,15 @@ export function createMailTools({
         let remaining = MAX_READ_CHARS;
         for (const message of newestFirst.slice(0, MAX_THREAD_MESSAGES)) {
           if (remaining <= 0) break;
-          const text = message.body?.trim() ?? "";
+          const text = message.body?.trim() || htmlMailToText(message.htmlBody ?? "");
           const body = text.slice(0, Math.min(MAX_BODY_CHARS, remaining));
           remaining -= body.length;
           mails.push({
             ...toRow(message, foldersById),
             attachments: listAttachmentNames(message.attachments),
             body,
-            bodyTruncated: body.length < text.length || undefined
+            bodyTruncated: body.length < text.length || undefined,
+            noText: !text || undefined
           });
         }
         return { mails, omitted: newestFirst.length - mails.length };

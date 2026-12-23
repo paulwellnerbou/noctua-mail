@@ -21,7 +21,7 @@ import { toCalendarTimeZoneWallDate } from "@/lib/calendarTimezones";
 
 export type AssistantMessageMetadata = {
   /** Set when the answer ended for a reason the user should know about. */
-  endedBy?: "limit" | "length" | "refusal";
+  endedBy?: "limit" | "length" | "refusal" | "timeout";
 };
 
 export type AssistantUIMessage = UIMessage<
@@ -72,8 +72,20 @@ Security:
 
 How to answer:
 - Answer in the language of the user's question. Be brief: lead with the result, then a short list.
-- Whenever you mention a mail, link it as [subject](mail:ID) with its id from the tool result. The app opens the mail from that link and shows its account. Do not show ids in any other way.
+- Whenever you mention a mail, link it as [subject](mail:ACCOUNT_ID/ID) with its accountId and id from the tool result. The app opens the mail from that link and shows its account. Do not show ids in any other way.
 - Use plain Markdown: short lists and bold text. No tables, no images, no HTML.`;
+}
+
+/**
+ * The parts a conversation needs. Others are dropped: the SDK would download the
+ * URL of a file part, and so let a user reach servers through this one.
+ */
+function isConversationPart(part: AssistantUIMessage["parts"][number]) {
+  // Providers reject empty text, which an answer that was cut off can contain.
+  if (part.type === "text") return part.text !== "";
+  return (
+    part.type === "step-start" || part.type === "dynamic-tool" || part.type.startsWith("tool-")
+  );
 }
 
 /** Accepts only the conversation itself: instructions come from the server alone. */
@@ -85,10 +97,9 @@ export async function parseAssistantMessages(
   if (!result.success || result.data.some((message) => message.role === "system")) {
     throw new AssistantError("Invalid conversation.", 400);
   }
-  // Providers reject empty text, which an answer that was cut off can contain.
   return result.data.map((message) => ({
     ...message,
-    parts: message.parts.filter((part) => part.type !== "text" || part.text)
+    parts: message.parts.filter(isConversationPart)
   }));
 }
 
@@ -99,7 +110,8 @@ export async function streamAssistantAnswer({
   messages,
   timeZone,
   abortSignal,
-  now = new Date()
+  now = new Date(),
+  maxRunMs = MAX_RUN_MS
 }: {
   model: LanguageModel;
   provider: AssistantProvider;
@@ -108,6 +120,7 @@ export async function streamAssistantAnswer({
   timeZone: string;
   abortSignal?: AbortSignal;
   now?: Date;
+  maxRunMs?: number;
 }): Promise<Response> {
   const tools = createMailTools({ accounts, timeZone });
   const uiMessages = await parseAssistantMessages(messages, tools);
@@ -121,7 +134,7 @@ export async function streamAssistantAnswer({
     tools,
     stopWhen: isStepCount(MAX_STEPS),
     abortSignal,
-    timeout: { totalMs: MAX_RUN_MS },
+    timeout: { totalMs: maxRunMs },
     providerOptions: {
       anthropic: { cacheControl: { type: "ephemeral" } },
       // Mail content should not be kept in the provider's response store.
@@ -144,6 +157,8 @@ export async function streamAssistantAnswer({
       sendReasoning: false,
       onError: (error) => describeAssistantError(error, provider),
       messageMetadata: ({ part }) => {
+        // The user's own stop also aborts, but then nobody receives this any more.
+        if (part.type === "abort") return { endedBy: "timeout" };
         if (part.type !== "finish") return undefined;
         if (part.finishReason === "tool-calls") return { endedBy: "limit" };
         if (part.finishReason === "length") return { endedBy: "length" };

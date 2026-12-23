@@ -10,13 +10,16 @@ const RUNNING_LABELS: Partial<Record<AssistantPart["type"], string>> = {
   "tool-read_mail": "Reading mails…"
 };
 
-/** The mails the tools returned, by id. Only these can be opened from an answer. */
+/** Names a mail in answers. The same mail can be in several accounts under one id. */
+export const mailKey = (accountId: string, id: string) => `${accountId}/${id}`;
+
+/** The mails the tools returned, by `mailKey`. Only these can be opened from an answer. */
 export function collectMails(messages: AssistantUIMessage[]) {
   const mails = new Map<string, AssistantMailRow>();
   for (const part of messages.flatMap((message) => message.parts)) {
     if (part.type !== "tool-search_mail" && part.type !== "tool-read_mail") continue;
     if (part.state !== "output-available") continue;
-    part.output.mails.forEach((mail) => mails.set(mail.id, mail));
+    part.output.mails.forEach((mail) => mails.set(mailKey(mail.accountId, mail.id), mail));
   }
   return mails;
 }
@@ -45,7 +48,8 @@ export function describeSources(message: AssistantUIMessage): string {
 const END_NOTES = {
   limit: "The assistant stopped after many steps. Ask it to continue if something is missing.",
   length: "The answer was cut off because it became too long.",
-  refusal: "The AI provider declined to answer this question."
+  refusal: "The AI provider declined to answer this question.",
+  timeout: "The answer was cut off because it took too long."
 };
 
 /** Why a finished answer may be incomplete, or "". */

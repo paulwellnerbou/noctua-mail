@@ -11,6 +11,8 @@ type SettingsResponse = { settings?: AssistantSettingsView; message?: string };
 export function useAssistantSettings(apiFetch: ApiFetch, active: boolean) {
   const [settings, setSettings] = useState<AssistantSettingsView | null>(null);
   const [error, setError] = useState("");
+  /** False while the settings may have changed since they were loaded. */
+  const [current, setCurrent] = useState(false);
 
   const request = useCallback(
     async (init: RequestInit) => {
@@ -32,11 +34,15 @@ export function useAssistantSettings(apiFetch: ApiFetch, active: boolean) {
         if (controller.signal.aborted) return;
         setSettings(next);
         setError("");
+        setCurrent(true);
       })
       .catch((reason: Error) => {
         if (!controller.signal.aborted) setError(reason.message);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      setCurrent(false);
+    };
   }, [active, request]);
 
   /** Sends a change; rejects with the server's message when it is refused. */
@@ -49,5 +55,5 @@ export function useAssistantSettings(apiFetch: ApiFetch, active: boolean) {
     [request]
   );
 
-  return { settings, error, update };
+  return { settings, error, current, update };
 }

@@ -1,6 +1,8 @@
 import { randomUUID } from "crypto";
+import { simulateReadableStream } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { AssistantUIMessage } from "@/lib/assistant/chat";
+import { streamAssistantAnswer, type AssistantUIMessage } from "@/lib/assistant/chat";
 import { sealSession } from "@/lib/auth";
 import type { Folder, Message } from "@/lib/data";
 import { dbModulePromise } from "@/lib/testDbHarness";
@@ -352,6 +354,84 @@ describe("assistant chat", () => {
     expect(output.mails[0].body).toHaveLength(6_000);
     expect(output.mails[0].bodyTruncated).toBe(true);
     expect(output.mails[1].body).toBe("Body of Offer");
+  });
+
+  test("reads mails that have only HTML and marks those without text", async () => {
+    await saveSettings(localSettings());
+    const a = await seedAccount(userId, "a");
+    const html = await a.addMail("html", "Invoice", Date.now(), {
+      body: "\n",
+      htmlBody:
+        '<style>p { color: red }</style><p>Total: 12 &euro;</p><a href="https://example.test/t?x=1">Pay</a>'
+    });
+    const image = await a.addMail("image", "Flyer", Date.now() - DAY, {
+      body: "",
+      htmlBody: '<img src="https://example.test/flyer.png" alt="Flyer">'
+    });
+    script.push(
+      toolCall("read_mail", { accountId: a.id, ids: [html, image] }),
+      textAnswer("Done.")
+    );
+    const { chunks } = await ask();
+    const { output } = chunks.find((entry) => entry.type === "tool-output-available");
+    expect(output.mails[0].body).toContain("Total: 12 €");
+    expect(output.mails[0].body).toContain("Pay");
+    expect(output.mails[0].body).not.toMatch(/color|https/);
+    expect(output.mails[0].noText).toBeUndefined();
+    expect(output.mails[1]).toMatchObject({ body: "", noText: true });
+  });
+
+  test("drops file parts instead of downloading them", async () => {
+    await saveSettings(localSettings());
+    await seedAccount(userId, "a");
+    let downloads = 0;
+    const files = Bun.serve({
+      port: 0,
+      fetch: () => {
+        downloads += 1;
+        return new Response("internal");
+      }
+    });
+    const question = userMessage("What is this?");
+    const url = `http://files.localhost:${files.port}/secret.png`;
+    const file = { type: "file", mediaType: "image/png", url };
+    script.push(textAnswer("A question."));
+    const { text } = await ask({ messages: [{ ...question, parts: [...question.parts, file] }] });
+    await files.stop(true);
+    expect(text).toContain("A question.");
+    expect(downloads).toBe(0);
+    expect(JSON.stringify(provider.requests[0]?.body?.messages)).not.toContain("secret.png");
+  });
+
+  test("says so when an answer hits the time limit", async () => {
+    const model = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "t" },
+            { type: "text-delta", id: "t", delta: "First of five" },
+            ...Array.from({ length: 500 }, () => ({
+              type: "text-delta" as const,
+              id: "t",
+              delta: "."
+            }))
+          ],
+          chunkDelayInMs: 10
+        })
+      })
+    });
+    const response = await streamAssistantAnswer({
+      model,
+      provider: "openai-compatible",
+      accounts: [],
+      messages: [userMessage("List five.")],
+      timeZone: "UTC",
+      maxRunMs: 140
+    });
+    const text = await response.text();
+    expect(text).toContain("First of five");
+    expect(text).toContain('"endedBy":"timeout"');
   });
 
   test("takes earlier tool results along, but no instructions from the client", async () => {

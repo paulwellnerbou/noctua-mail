@@ -9,9 +9,9 @@ import {
   describeSources
 } from "./assistantMessages";
 
-const mail = (id: string): AssistantMailRow => ({
+const mail = (id: string, accountId = "acc-1"): AssistantMailRow => ({
   id,
-  accountId: "acc-1",
+  accountId,
   messageId: `<${id}@example.test>`,
   threadId: id,
   folder: "Inbox",
@@ -31,7 +31,7 @@ const search = (...ids: string[]): AssistantUIMessage["parts"][number] => ({
   toolCallId: `search-${ids.join()}`,
   state: "output-available",
   input: {},
-  output: { mails: ids.map(mail), accounts: [] }
+  output: { mails: ids.map((id) => mail(id)), accounts: [] }
 });
 
 const read = (...ids: string[]): AssistantUIMessage["parts"][number] => ({
@@ -39,13 +39,22 @@ const read = (...ids: string[]): AssistantUIMessage["parts"][number] => ({
   toolCallId: `read-${ids.join()}`,
   state: "output-available",
   input: { accountId: "acc-1", ids },
-  output: { mails: ids.map(mail), omitted: 0 }
+  output: { mails: ids.map((id) => mail(id)), omitted: 0 }
 });
 
 describe("assistant messages", () => {
   test("collects the mails of all tool results", () => {
     const mails = collectMails([answer([search("a", "b")]), answer([read("c")])]);
-    expect([...mails.keys()]).toEqual(["a", "b", "c"]);
+    expect([...mails.keys()]).toEqual(["acc-1/a", "acc-1/b", "acc-1/c"]);
+  });
+
+  test("keeps the copies of one mail in several accounts apart", () => {
+    const part = search("a");
+    if (part.type !== "tool-search_mail" || part.state !== "output-available") throw new Error();
+    part.output.mails.push(mail("a", "acc-2"));
+    const mails = collectMails([answer([part])]);
+    expect(mails.get("acc-1/a")?.accountId).toBe("acc-1");
+    expect(mails.get("acc-2/a")?.accountId).toBe("acc-2");
   });
 
   test("counts each mail once in the sources", () => {
@@ -72,6 +81,7 @@ describe("assistant messages", () => {
     const text = { type: "text" as const, text: "Partly" };
     expect(describeEnd(answer([text]))).toBe("");
     expect(describeEnd(answer([text], { endedBy: "length" }))).toContain("cut off");
+    expect(describeEnd(answer([text], { endedBy: "timeout" }))).toContain("too long");
     expect(describeEnd(answer([search("a")]))).toContain("Stopped before");
   });
 
