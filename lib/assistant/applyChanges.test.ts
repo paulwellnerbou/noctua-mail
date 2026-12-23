@@ -17,9 +17,10 @@ function createServer({ refuses = [] as string[], breaksOn = [] as string[] } = 
     async setFlag({ accountId, targets, flag, keyword, value }) {
       if (targets.length === 0) return [];
       const name = keyword ?? (flag === "seen" ? "\\Seen" : "\\Flagged");
-      log.push(`${value ? "+" : "-"}${name} ${targets.length}`);
-      if (breaksOn.includes(name)) throw new Error("connection lost");
-      if (refuses.includes(name)) return [];
+      const step = `${value ? "+" : "-"}${name}`;
+      log.push(`${step} ${targets.length}`);
+      if (breaksOn.includes(name) || breaksOn.includes(step)) throw new Error("connection lost");
+      if (refuses.includes(name) || refuses.includes(step)) return [];
       const results = targets.map((target) => ({
         messageId: target.messageId,
         flags: [...target.flags.filter((entry) => entry !== name), ...(value ? [name] : [])]
@@ -168,6 +169,39 @@ describe("applyMailChanges", () => {
     });
     expect(results[0]?.status).toBe("failed");
     expect(await stateOf("a")).toEqual({ folder: "INBOX", flags: ["$Done"] });
+  });
+
+  for (const failure of ["refuses", "breaksOn"]) {
+    test(`a to-do change that can neither finish nor be taken back is failed (${failure})`, async () => {
+      const { account, change } = await seed({ a: ["$Done"], b: ["$Todo"] });
+      const { server } = createServer({ [failure]: ["-$Done", "-$Todo"] });
+      const { results, updates } = await applyMailChanges({
+        accounts: [account],
+        server,
+        changes: [change("a", "mark_todo"), change("b", "mark_done")]
+      });
+      expect(results.map((result) => result.status)).toEqual(["failed", "failed"]);
+      expect(updates[0]?.flagsByMailId).toEqual({});
+    });
+  }
+
+  test("a to-do change that fails halfway is taken back, and others go through", async () => {
+    const { account, change, stateOf } = await seed({
+      a: ["$Done", "\\Seen"],
+      b: [],
+      c: ["$Done", "$Todo"]
+    });
+    const { server, log } = createServer({ refuses: ["-$Done"] });
+    const { results } = await applyMailChanges({
+      accounts: [account],
+      server,
+      changes: [change("a", "mark_todo"), change("b", "mark_todo"), change("c", "clear_todo")]
+    });
+    expect(results.map((result) => result.status)).toEqual(["failed", "done", "failed"]);
+    expect(log).toEqual(["+$Todo 2", "-$Done 1", "-$Todo 1", "-$Todo 1", "-$Done 1", "+$Todo 1"]);
+    expect(await stateOf("a")).toEqual({ folder: "INBOX", flags: ["$Done", "\\Seen"] });
+    expect(await stateOf("b")).toEqual({ folder: "INBOX", flags: ["$Todo"] });
+    expect(await stateOf("c")).toEqual({ folder: "INBOX", flags: ["$Done", "$Todo"] });
   });
 
   test("a lost connection fails one change and not the others", async () => {

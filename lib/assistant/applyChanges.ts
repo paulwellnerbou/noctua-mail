@@ -72,38 +72,78 @@ async function loadMails(accountId: string, mailIds: string[]) {
   return { mailsById, topicsByThreadId, stateOf };
 }
 
-/** Returns the mails that cannot be flagged because the server's copy is unknown. */
-async function changeFlags(
+const logFailure = (accountId: string, error: unknown) =>
+  console.error("[assistant] applying changes failed", { accountId, error });
+
+const isAsWanted = (flags: string[], step: FlagStep) =>
+  hasMessageFlag(flags, step.imapFlag) === step.value;
+
+/** `taken` are the mails that now are as the step wants them, `notSynced` those with an unknown server copy. */
+async function takeFlagStep(
   { account, clientId, server }: Context,
   mailIds: string[],
-  steps: FlagStep[]
+  step: FlagStep
 ) {
-  const notSynced = new Set<string>();
-  let remaining = mailIds;
-  for (const { imapFlag, ...step } of steps) {
-    // Read anew for every step, because a step writes the complete flags of a mail.
-    const mails = await getStoredMessagesByIds(account.id, remaining);
-    const targets = mails.flatMap(({ id, mailboxPath, imapUid, flags, threadId }) => {
-      if (hasMessageFlag(flags, imapFlag) === step.value) return [];
-      if (!hasValidImapMetadata({ mailboxPath, imapUid })) {
-        notSynced.add(id);
-        return [];
-      }
-      return [{ messageId: id, mailboxPath: mailboxPath!, imapUid: imapUid!, flags, threadId }];
-    });
-    const changed = await server.setFlag({
+  // Read anew for every step, because a step writes the complete flags of a mail.
+  const open = (await getStoredMessagesByIds(account.id, mailIds)).filter(
+    ({ flags }) => !isAsWanted(flags, step)
+  );
+  const targets = open.flatMap(({ id, mailboxPath, imapUid, flags, threadId }) =>
+    hasValidImapMetadata({ mailboxPath, imapUid })
+      ? [{ messageId: id, mailboxPath: mailboxPath!, imapUid: imapUid!, flags, threadId }]
+      : []
+  );
+  const { imapFlag: _, ...mutation } = step;
+  try {
+    await server.setFlag({
       accountId: account.id,
       account,
       clientId,
       targets,
       skipRefused: true,
-      ...step
+      ...mutation
     });
-    const refused = new Set(targets.map((target) => target.messageId));
-    changed.forEach(({ messageId }) => refused.delete(messageId));
-    remaining = remaining.filter((id) => !refused.has(id));
+  } catch (error) {
+    logFailure(account.id, error);
   }
-  return notSynced;
+  const syncedIds = new Set(targets.map((target) => target.messageId));
+  const after = await getStoredMessagesByIds(account.id, mailIds);
+  return {
+    taken: after.filter(({ flags }) => isAsWanted(flags, step)).map(({ id }) => id),
+    notSynced: open.map(({ id }) => id).filter((id) => !syncedIds.has(id))
+  };
+}
+
+/**
+ * Takes back the steps already made on a mail that did not get through all of
+ * them. Returns an error for each such mail, also if taking back failed.
+ */
+async function changeFlags(
+  context: Context,
+  mailIds: string[],
+  steps: FlagStep[]
+): Promise<Map<string, string>> {
+  const before = await getStoredMessagesByIds(context.account.id, mailIds);
+  const notSynced = new Set<string>();
+  let complete = mailIds;
+  for (const step of steps) {
+    const result = await takeFlagStep(context, complete, step);
+    result.notSynced.forEach((id) => notSynced.add(id));
+    complete = result.taken;
+  }
+
+  const completeIds = new Set(complete);
+  const incomplete = before.filter(({ id }) => !completeIds.has(id));
+  for (const step of [...steps].reverse()) {
+    const toRestore = incomplete.filter(({ flags }) => !isAsWanted(flags, step));
+    if (toRestore.length === 0) continue;
+    await takeFlagStep(
+      context,
+      toRestore.map(({ id }) => id),
+      { ...step, value: !step.value }
+    );
+  }
+  return new Map(incomplete.map(({ id }) => [id, notSynced.has(id) ? NOT_SYNCED : REFUSED]));
 }
 
 async function applyToAccount(
@@ -125,14 +165,15 @@ async function applyToAccount(
   }
   const open = [...undoByChange.keys()];
 
-  const run = async (affected: MailChange[], work: () => Promise<Set<string>>) => {
+  const run = async (affected: MailChange[], work: () => Promise<Map<string, string>>) => {
     try {
-      const notSynced = await work();
+      const errorsByMailId = await work();
       for (const change of affected) {
-        if (notSynced.has(change.mailId)) errors.set(change, NOT_SYNCED);
+        const error = errorsByMailId.get(change.mailId);
+        if (error) errors.set(change, error);
       }
     } catch (error) {
-      console.error("[assistant] applying changes failed", { accountId, error });
+      logFailure(accountId, error);
     }
   };
 
@@ -146,7 +187,7 @@ async function applyToAccount(
     const setTopic = change.action === "add_topic" ? addThreadTopic : removeThreadTopic;
     await run([change], async () => {
       await setTopic(accountId, threadId, topicId);
-      return new Set();
+      return new Map();
     });
   }
 
@@ -178,7 +219,9 @@ async function applyToAccount(
           clientId
         });
         const startedIds = new Set(started.map((move) => move.messageId));
-        return new Set(messageIds.filter((id) => !startedIds.has(id)));
+        return new Map(
+          messageIds.filter((id) => !startedIds.has(id)).map((id) => [id, NOT_SYNCED])
+        );
       });
     }
   }
@@ -191,7 +234,7 @@ async function applyToAccount(
     const undo = undoByChange.get(change);
     const mail = after.mailsById.get(change.mailId);
     if (!undo && !errors.has(change)) return { status: "unchanged" };
-    if (!undo || !mail || getUndo(change, after.stateOf(mail))) {
+    if (!undo || !mail || errors.has(change) || getUndo(change, after.stateOf(mail))) {
       return { status: "failed", error: errors.get(change) ?? REFUSED };
     }
     if (change.action === "move") {
