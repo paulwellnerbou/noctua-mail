@@ -1,12 +1,8 @@
 import { NextResponse } from "next/server";
 
-import {
-  getThreadMessageIdsForMove,
-  getFolders,
-  stageMessageMoves
-} from "@/lib/db";
-import { enqueueMessageMoveJobs } from "@/lib/messageMoveJobs";
+import { getThreadMessageIdsForMove, getFolders } from "@/lib/db";
 import { folderMailboxPath } from "@/lib/mailboxPaths";
+import { startMessageMoves } from "@/lib/messageMoves";
 import { findDraftsFolder, findSentFolder } from "@/lib/specialFolders";
 import { requireAccountContext } from "@/app/api/_helpers/message/routeHelpers";
 import { getAccountIdFromParams, type AccountRouteParams } from "@/app/api/_helpers/accountContext";
@@ -80,21 +76,12 @@ export async function POST(request: Request, { params }: AccountRouteParams) {
       undoTargets: []
     });
   }
-  const staged = await stageMessageMoves({
+  const staged = await startMessageMoves({
     accountId,
     messageIds: targetMessageIds,
-    destinationFolderId,
-    destinationMailboxPath: destinationMailbox
+    destinationFolder,
+    clientId
   });
-  if (staged.length > 0) {
-    enqueueMessageMoveJobs(
-      staged.map((item) => ({
-        ...item,
-        accountId,
-        clientId
-      }))
-    );
-  }
   const movedIds = staged.map((item) => ({
     previousId: item.messageId,
     nextId: item.messageId

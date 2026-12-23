@@ -1,5 +1,6 @@
 import type React from "react";
 import type { Folder } from "@/lib/data";
+import { folderPathLabel } from "@/lib/mailboxPaths";
 import type { SyncTriggerOptions } from "../types";
 import FolderTreeNode from "./FolderTreeNode";
 
@@ -60,18 +61,6 @@ export default function FolderTree({ state, actions }: FolderTreeProps) {
     return children.some((child) => hasFolderMatch(child));
   };
 
-  const folderPathLabel = (folder: Folder) => {
-    const parts = [folder.name];
-    let parentId = folder.parentId ?? null;
-    while (parentId) {
-      const parent = folderById.get(parentId);
-      if (!parent) break;
-      parts.unshift(parent.name);
-      parentId = parent.parentId ?? null;
-    }
-    return parts.join("/");
-  };
-
   return (
     <>
       {rootFolders.map((folder) => (
@@ -93,7 +82,10 @@ export default function FolderTree({ state, actions }: FolderTreeProps) {
             dragOverFolderId
           }}
           actions={actions}
-          helpers={{ hasFolderMatch, folderPathLabel }}
+          helpers={{
+            hasFolderMatch,
+            folderPathLabel: (entry) => folderPathLabel(entry, folderById)
+          }}
         />
       ))}
     </>

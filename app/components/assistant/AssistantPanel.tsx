@@ -10,16 +10,21 @@ import {
   calendarAccountLabel,
   type CalendarAccount
 } from "@/app/components/calendar/calendarAccounts";
+import type { MailUpdates } from "@/lib/assistant/changes";
 import type { AssistantUIMessage } from "@/lib/assistant/chat";
 import { ASSISTANT_CHAT_PATH } from "@/lib/assistant/providers";
 import { resolveDeviceCalendarTimeZone } from "@/lib/calendarTimezones";
+import { useSyncedRef } from "@/lib/ui/latestRef";
 import AssistantMarkdown from "./AssistantMarkdown";
+import MailChangesCard from "./MailChangesCard";
 import {
   collectMails,
   describeChatError,
   describeEnd,
   describeRunningStep,
-  describeSources
+  describeSources,
+  getProposal,
+  keepUsedCards
 } from "./assistantMessages";
 import { useAssistantSettings, type ApiFetch } from "./useAssistantSettings";
 import styles from "./AssistantPanel.module.css";
@@ -36,7 +41,7 @@ const PRESETS = [
   {
     label: "Sort my inbox",
     question:
-      "Which mails in my inbox could get a topic or be moved to another folder? Suggest existing topics and folders."
+      "Sort my inbox: which mails should get a topic or be moved to another folder? Propose the changes with my existing topics and folders."
   },
   {
     label: "Waiting for my reply",
@@ -52,6 +57,10 @@ type Props = {
   onClose: () => void;
   onOpenSettings: () => void;
   onOpenMail: (messageId: string, accountId: string) => void;
+  /** Called with the Message-IDs of mails right before they are moved, in any account. */
+  onBeforeMove: (messageIds: string[]) => void;
+  /** Called after the user applied or undid changes, possibly in other accounts too. */
+  onMailChanged: (updates: MailUpdates[]) => void;
 };
 
 export default function AssistantPanel({
@@ -60,7 +69,9 @@ export default function AssistantPanel({
   apiFetch,
   onClose,
   onOpenSettings,
-  onOpenMail
+  onOpenMail,
+  onBeforeMove,
+  onMailChanged
 }: Props) {
   const {
     settings,
@@ -75,8 +86,21 @@ export default function AssistantPanel({
         fetch: apiFetch as typeof fetch
       })
   );
-  const { messages, sendMessage, regenerate, stop, status, error, setMessages, clearError } =
-    useChat<AssistantUIMessage>({ transport, throttle: RENDER_THROTTLE_MS });
+  const {
+    messages,
+    sendMessage,
+    regenerate,
+    stop,
+    status,
+    error,
+    setMessages,
+    clearError,
+    addToolOutput
+  } = useChat<AssistantUIMessage>({ transport, throttle: RENDER_THROTTLE_MS });
+  // Applying takes a while, and the user can switch accounts meanwhile.
+  const onMailChangedRef = useRef(onMailChanged);
+  useSyncedRef(onMailChangedRef, onMailChanged);
+  const [busyCards, setBusyCards] = useState(0);
   const [input, setInput] = useState("");
   const [scope, setScope] = useState(ALL_ACCOUNTS);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -129,17 +153,23 @@ export default function AssistantPanel({
     void sendMessage({ text }, requestOptions());
   };
 
+  const tryAgain = () => {
+    const kept = keepUsedCards(messages.at(-1));
+    if (!kept) return void regenerate(requestOptions());
+    setMessages([...messages.slice(0, -1), kept]);
+    void sendMessage(undefined, requestOptions());
+  };
+
   const accountLabel = (accountId: string) => {
     const account = accounts.find((entry) => entry.id === accountId);
     return account && accounts.length > 1 ? calendarAccountLabel(account) : "";
   };
 
   const renderMessage = (message: AssistantUIMessage, isLast: boolean) => {
-    const textParts = message.parts.filter((part) => part.type === "text" && part.text);
     if (message.role === "user") {
       return (
         <div key={message.id} className={styles.question}>
-          {textParts.map((part) => (part.type === "text" ? part.text : "")).join("\n")}
+          {message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")}
         </div>
       );
     }
@@ -149,17 +179,42 @@ export default function AssistantPanel({
     const end = finished && !(isLast && error) ? describeEnd(message) : "";
     return (
       <div key={message.id} className={styles.answer}>
-        {textParts.map((part, index) =>
-          part.type === "text" ? (
-            <AssistantMarkdown
-              key={index}
-              text={part.text}
-              mails={mails}
+        {message.parts.map((part, index) => {
+          if (part.type === "text" && part.text) {
+            return (
+              <AssistantMarkdown
+                key={index}
+                text={part.text}
+                mails={mails}
+                accountLabel={accountLabel}
+                onOpenMail={onOpenMail}
+              />
+            );
+          }
+          const proposal = getProposal(part);
+          if (!proposal || part.type !== "tool-propose_changes") return null;
+          return (
+            <MailChangesCard
+              key={part.toolCallId}
+              proposal={proposal}
+              disabled={!finished}
+              apiFetch={apiFetch}
               accountLabel={accountLabel}
               onOpenMail={onOpenMail}
+              onBusyChange={(busy) => setBusyCards((count) => count + (busy ? 1 : -1))}
+              onBeforeMove={onBeforeMove}
+              // Kept in the conversation, so that the assistant learns the outcome.
+              onRecorded={(output) =>
+                void addToolOutput({
+                  tool: "propose_changes",
+                  toolCallId: part.toolCallId,
+                  output
+                })
+              }
+              onMailChanged={(updates) => onMailChangedRef.current(updates)}
             />
-          ) : null
-        )}
+          );
+        })}
         {end && (
           <Text as="p" size="1" color="amber">
             {end}
@@ -247,8 +302,9 @@ export default function AssistantPanel({
                   size="1"
                   variant="soft"
                   color="red"
-                  disabled={!settingsCurrent}
-                  onClick={() => void regenerate(requestOptions())}
+                  // Until a card is done, the answer does not tell what became of it.
+                  disabled={!settingsCurrent || busyCards > 0}
+                  onClick={tryAgain}
                 >
                   Try again
                 </Button>
@@ -323,7 +379,7 @@ export default function AssistantPanel({
           <Flex align="center" gap="1">
             <Info size={11} />
             <Text size="1" color="gray">
-              Can make mistakes. It only reads your mail.
+              Can make mistakes. It changes mail only when you click Apply.
             </Text>
           </Flex>
         </form>

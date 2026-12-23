@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { afterAll, describe, expect, mock, test } from "bun:test";
 import type { Account, Message } from "@/lib/data";
 
 const getStoredMessagesByIds = mock<typeof import("./db")["getStoredMessagesByIds"]>(
@@ -8,6 +8,8 @@ const relocateMovedMessage = mock(async () => null);
 const findMissingStoredMailboxCopies = mock(async () => new Set<string>());
 const actualDb = await import("./db");
 const actualImap = await import("./mail/imap");
+// Taken before the stubs, because `mock.module` also changes what `./db` exports.
+const { getStoredMessagesByIds: readStoredMessagesByIds } = actualDb;
 
 mock.module("@/lib/db", () => ({
   ...actualDb,
@@ -61,6 +63,12 @@ const movedMessage: Message = {
   dateValue: 1772445600000,
   body: ""
 };
+
+// `mock.restore` leaves module stubs in place, so test files that run later
+// would still get this one.
+afterAll(() => {
+  getStoredMessagesByIds.mockImplementation(readStoredMessagesByIds);
+});
 
 describe("reconcileVerifiedCrossFolderMoves", () => {
   test("relocates a stale local row when IMAP confirms the old UID is gone", async () => {

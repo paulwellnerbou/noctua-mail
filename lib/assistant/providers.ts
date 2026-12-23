@@ -56,6 +56,7 @@ export function isAssistantProvider(value: unknown): value is AssistantProvider 
 export const ASSISTANT_SETTINGS_PATH = "/api/assistant/settings";
 export const ASSISTANT_MODELS_PATH = "/api/assistant/models";
 export const ASSISTANT_CHAT_PATH = "/api/assistant/chat";
+export const ASSISTANT_CHANGES_PATH = "/api/assistant/changes";
 
 /** What the browser may know about the stored settings: never the key itself. */
 export type AssistantSettingsView = {

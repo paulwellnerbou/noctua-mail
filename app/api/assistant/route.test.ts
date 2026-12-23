@@ -13,6 +13,8 @@ const { getDb } = await import("@/lib/db/connection");
 const settingsRoute = await import("./settings/route");
 const modelsRoute = await import("./models/route");
 const chatRoute = await import("./chat/route");
+const changesRoute = await import("./changes/route");
+const { createTopic, getTopicsForThreads } = await import("@/lib/topics");
 
 const KEY = "synthetic-key";
 const DAY = 24 * 60 * 60 * 1000;
@@ -61,6 +63,8 @@ const toolCall = (name: string, args: unknown) => () =>
 function startProvider(script: Array<() => Response>) {
   const requests: ProviderRequest[] = [];
   const server = Bun.serve({
+    // On all addresses, another program could hold the same port on this one.
+    hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
       const { pathname } = new URL(request.url);
@@ -386,6 +390,7 @@ describe("assistant chat", () => {
     await seedAccount(userId, "a");
     let downloads = 0;
     const files = Bun.serve({
+      hostname: "127.0.0.1",
       port: 0,
       fetch: () => {
         downloads += 1;
@@ -482,5 +487,133 @@ describe("assistant chat", () => {
 
     script.push(() => sse([chunk({ role: "assistant", content: "" }), chunk({}, "content_filter")]));
     expect((await ask()).text).toContain('"endedBy":"refusal"');
+  });
+});
+
+describe("assistant changes", () => {
+  const applyChanges = (changes: unknown, asUser: string | null = userId) =>
+    changesRoute.POST(request("changes", "POST", { changes }, asUser));
+
+  test("proposes checked changes, applies them on approval and takes them back", async () => {
+    await saveSettings(localSettings());
+    const a = await seedAccount(userId, "a");
+    const b = await seedAccount(userId, "b");
+    const topicA = await createTopic(a.id, "Travel", null);
+    const topicB = await createTopic(b.id, "Bills", null);
+    const mailA = await a.addMail("trip", "Trip", Date.now());
+    const mailB = await b.addMail("bill", "Bill", Date.now());
+    const topicsOf = async (accountId: string, threadId: string) =>
+      ((await getTopicsForThreads(accountId, [threadId])).get(threadId) ?? []).map(({ id }) => id);
+
+    script.push(
+      toolCall("propose_changes", {
+        changes: [
+          { accountId: a.id, ids: [mailA], action: "add_topic", target: "travel" },
+          { accountId: b.id, ids: [mailB], action: "add_topic", target: "Bills" },
+          { accountId: b.id, ids: [mailB], action: "move", target: `${b.id}-Inbox` }
+        ]
+      }),
+      textAnswer("Please check.")
+    );
+    const { chunks } = await ask();
+    const { output } = chunks.find((entry) => entry.type === "tool-output-available");
+    expect(output.unchanged).toBe(1);
+    expect(output.changes.map((entry: { change: unknown }) => entry.change)).toEqual([
+      { accountId: a.id, mailId: mailA, action: "add_topic", target: topicA.id },
+      { accountId: b.id, mailId: mailB, action: "add_topic", target: topicB.id }
+    ]);
+    expect(JSON.stringify(provider.requests.at(-1)?.body?.messages)).toContain("proposed");
+    expect(await topicsOf(a.id, `${a.id}-thread-trip`)).toEqual([]);
+
+    const applied = await (
+      await applyChanges(output.changes.map((entry: { change: unknown }) => entry.change))
+    ).json();
+    expect(applied.results.map((result: { status: string }) => result.status)).toEqual([
+      "done",
+      "done"
+    ]);
+    expect(await topicsOf(a.id, `${a.id}-thread-trip`)).toEqual([topicA.id]);
+    expect(await topicsOf(b.id, `${b.id}-thread-bill`)).toEqual([topicB.id]);
+
+    await applyChanges(applied.results.map((result: { undo: unknown }) => result.undo));
+    expect(await topicsOf(a.id, `${a.id}-thread-trip`)).toEqual([]);
+    expect(await topicsOf(b.id, `${b.id}-thread-bill`)).toEqual([]);
+  });
+
+  test("names a folder with its parents", async () => {
+    await saveSettings(localSettings());
+    const a = await seedAccount(userId, "a");
+    const folder = (key: string, name: string, parent?: string): Folder => ({
+      id: `${a.id}-${key}`,
+      accountId: a.id,
+      name,
+      count: 0,
+      parentId: parent ? `${a.id}-${parent}` : null
+    });
+    await saveFoldersForAccount(a.id, [
+      folder("Inbox", "Inbox"),
+      folder("Invoices", "Invoices"),
+      folder("Invoices/2026", "2026", "Invoices"),
+      folder("Travel", "Travel"),
+      folder("Travel/2026", "2026", "Travel")
+    ]);
+    const mail = await a.addMail("trip", "Trip", Date.now(), { folderId: `${a.id}-Invoices/2026` });
+    script.push(
+      toolCall("propose_changes", {
+        changes: [{ accountId: a.id, ids: [mail], action: "move", target: `${a.id}-Travel/2026` }]
+      }),
+      textAnswer("Please check.")
+    );
+    const { chunks } = await ask();
+    const { output } = chunks.find((entry) => entry.type === "tool-output-available");
+    expect(output.changes[0]).toMatchObject({
+      mail: { folder: "Invoices/2026" },
+      targetName: "Travel/2026"
+    });
+  });
+
+  test("refuses proposals it cannot check", async () => {
+    await saveSettings(localSettings());
+    const a = await seedAccount(userId, "a");
+    const foreign = await seedAccount("user-foreign", "foreign");
+    const foreignMail = await foreign.addMail("secret", "Secret", Date.now());
+    const mail = await a.addMail("one", "One", Date.now());
+    const propose = (...changes: object[]) => toolCall("propose_changes", { changes });
+    script.push(
+      propose({ accountId: foreign.id, ids: [foreignMail], action: "flag" }),
+      propose({ accountId: a.id, ids: [foreignMail], action: "flag" }),
+      propose({ accountId: a.id, ids: [mail], action: "add_topic", target: "Unknown" }),
+      propose({ accountId: a.id, ids: [mail], action: "move", target: `${foreign.id}-Inbox` }),
+      propose(
+        { accountId: a.id, ids: [mail], action: "mark_todo" },
+        { accountId: a.id, ids: [mail], action: "mark_done" }
+      ),
+      textAnswer("Not possible.")
+    );
+    const { chunks } = await ask();
+    expect(chunks.filter((entry) => entry.type === "tool-output-error")).toHaveLength(5);
+  });
+
+  test("changes nothing in accounts the assistant may not use", async () => {
+    const excluded = await seedAccount(userId, "excluded");
+    const foreign = await seedAccount("user-foreign", "foreign");
+    const topics = await Promise.all(
+      [excluded, foreign].map((account) => createTopic(account.id, "Topic", null))
+    );
+    const changes = await Promise.all(
+      [excluded, foreign].map(async (account, index) => ({
+        accountId: account.id,
+        mailId: await account.addMail("one", "One", Date.now()),
+        action: "add_topic",
+        target: topics[index]!.id
+      }))
+    );
+    expect((await applyChanges(changes, null)).status).toBe(401);
+    expect((await applyChanges(changes)).status).toBe(409);
+    await saveSettings(localSettings({ excludedAccountIds: [excluded.id] }));
+    const { results, updates } = await (await applyChanges(changes)).json();
+    expect(results.map((result: { status: string }) => result.status)).toEqual(["failed", "failed"]);
+    expect(updates).toEqual([]);
+    expect((await applyChanges([{ ...changes[0], action: "delete" }])).status).toBe(400);
   });
 });

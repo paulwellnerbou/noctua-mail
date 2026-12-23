@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Account } from "@/lib/data";
 import { sealSession, type SessionData } from "@/lib/auth";
 import type { StoredMessageSummary } from "@/lib/db";
@@ -20,9 +20,18 @@ const actualDb = await import("@/lib/db");
 const actualServerImap = await import("@/lib/serverImap");
 const actualServerDb = await import("@/lib/serverDb");
 
+// Taken before the stubs, because `mock.module` also changes what the modules
+// above export.
+const { getStoredMessagesByIds: readStoredMessagesByIds } = actualDb;
+const { updateImapFlagsBulk: sendImapFlagsBulk } = actualServerImap;
+const {
+  bulkUpdateMessageFlags: writeMessageFlags,
+  recomputeThreadsForAccount: recomputeThreads
+} = actualServerDb;
+
 let storedRows: StoredMessageSummary[] = [];
 const getStoredMessagesByIds = mock<typeof actualDb.getStoredMessagesByIds>(async () => storedRows);
-const updateImapFlagsBulk = mock<typeof actualServerImap.updateImapFlagsBulk>(async () => {});
+const updateImapFlagsBulk = mock<typeof actualServerImap.updateImapFlagsBulk>(async () => true);
 const bulkUpdateMessageFlags = mock<typeof actualServerDb.bulkUpdateMessageFlags>(async () => {});
 const recomputeThreadsForAccount = mock<typeof actualServerDb.recomputeThreadsForAccount>(async () => {});
 
@@ -100,11 +109,20 @@ beforeEach(() => {
   getStoredMessagesByIds.mockClear();
   getStoredMessagesByIds.mockImplementation(async () => storedRows);
   updateImapFlagsBulk.mockReset();
-  updateImapFlagsBulk.mockResolvedValue(undefined);
+  updateImapFlagsBulk.mockResolvedValue(true);
   bulkUpdateMessageFlags.mockReset();
   bulkUpdateMessageFlags.mockResolvedValue(undefined);
   recomputeThreadsForAccount.mockReset();
   recomputeThreadsForAccount.mockResolvedValue(undefined);
+});
+
+// `mock.restore` leaves module stubs in place, so test files that run later
+// would still get them.
+afterAll(() => {
+  getStoredMessagesByIds.mockImplementation(readStoredMessagesByIds);
+  updateImapFlagsBulk.mockImplementation(sendImapFlagsBulk);
+  bulkUpdateMessageFlags.mockImplementation(writeMessageFlags);
+  recomputeThreadsForAccount.mockImplementation(recomputeThreads);
 });
 
 describe("POST /messages/flags/bulk", () => {
@@ -401,6 +419,7 @@ describe("applyFlagMutationsToMessages", () => {
     updateImapFlagsBulk.mockImplementation(async () => {
       imapCalls += 1;
       if (imapCalls > 1) throw new Error("imap connection refused");
+      return true;
     });
 
     await expect(
@@ -424,6 +443,24 @@ describe("applyFlagMutationsToMessages", () => {
     ]);
     expect(recomputeThreadsForAccount).toHaveBeenCalledTimes(1);
     expect(recomputeThreadsForAccount.mock.calls[0]![1]).toEqual(["t-inbox"]);
+  });
+
+  test("leaves out the mailbox group the server refuses, if asked to", async () => {
+    updateImapFlagsBulk.mockImplementation(async (_, targets) => targets[0]!.mailboxPath !== "Shared");
+    const params = {
+      accountId: serviceAccount.id,
+      account: serviceAccount,
+      flag: "seen" as const,
+      value: true,
+      targets: [
+        { messageId: "m1", mailboxPath: "Shared", imapUid: 1, flags: [], threadId: "t-shared" },
+        { messageId: "m2", mailboxPath: "INBOX", imapUid: 2, flags: [], threadId: "t-inbox" }
+      ]
+    };
+    const changed = [{ messageId: "m2", flags: ["\\Seen"] }];
+    expect(await applyFlagMutationsToMessages({ ...params, skipRefused: true })).toEqual(changed);
+    expect(bulkUpdateMessageFlags).toHaveBeenCalledTimes(1);
+    expect(await applyFlagMutationsToMessages(params)).toHaveLength(2);
   });
 
   test("does not write to DB if IMAP STORE for the only mailbox group throws", async () => {

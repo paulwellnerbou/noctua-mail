@@ -2,8 +2,11 @@ import { tool } from "ai";
 import { z } from "zod";
 import { enrichMessagesWithThreadTopics } from "@/app/api/_helpers/enrichMessagesWithThreadTopics";
 import { fromCalendarTimeZoneWallDate } from "@/lib/calendarTimezones";
+import { MAIL_CHANGE_ACTIONS, type ProposeChangesOutput } from "@/lib/assistant/changes";
+import { describeProposal, prepareProposal } from "@/lib/assistant/proposeChanges";
 import type { Account, Attachment, Folder, Message } from "@/lib/data";
 import { htmlMailToText } from "@/lib/mail/htmlMailToText";
+import { folderPathLabel } from "@/lib/mailboxPaths";
 import { hasDoneFlag, hasTodoFlag } from "@/lib/messageFlags";
 import { getFolders, getMessageById, listMessages, listThreadMessages } from "@/lib/serverDb";
 import { getFolderSpecialKind, isDraftsFolder, isSpamFolder, isTrashFolder } from "@/lib/specialFolders";
@@ -74,12 +77,13 @@ function describeFlags(message: Message) {
 
 function toRow(message: Message, foldersById: Map<string, Folder>): AssistantMailRow {
   const nonEmpty = (values: string[]) => (values.length > 0 ? values : undefined);
+  const folder = foldersById.get(message.folderId);
   return {
     id: message.id,
     accountId: message.accountId,
     messageId: message.messageId,
     threadId: message.threadId,
-    folder: foldersById.get(message.folderId)?.name ?? message.folderId,
+    folder: folder ? folderPathLabel(folder, foldersById) : message.folderId,
     date: new Date(message.dateValue).toISOString(),
     from: message.from,
     to: message.to,
@@ -114,7 +118,8 @@ function withoutAppFields<T extends { mails: AssistantMailRow[] }>(output: T) {
 }
 
 /**
- * The read-only tools of the assistant. `accounts` is the complete list of
+ * The tools of the assistant. None of them changes mail: propose_changes only
+ * fills the card on which the user decides. `accounts` is the complete list of
  * accounts they may touch; ids from the model are checked against it.
  */
 export function createMailTools({
@@ -144,12 +149,12 @@ export function createMailTools({
       execute: async ({ accountId }) => ({
         accounts: await Promise.all(
           selectAccounts(accountId).map(async ({ id }) => {
-            const folders = await getFolders(id);
+            const foldersById = await loadFoldersById(id);
             return {
               accountId: id,
-              folders: folders.map((folder) => ({
+              folders: [...foldersById.values()].map((folder) => ({
                 id: folder.id,
-                name: folder.name,
+                name: folderPathLabel(folder, foldersById),
                 specialUse: getFolderSpecialKind(folder),
                 count: folder.count,
                 unread: folder.unreadCount ?? 0
@@ -310,6 +315,35 @@ export function createMailTools({
         return { mails, omitted: newestFirst.length - mails.length };
       },
       toModelOutput: ({ output }) => withoutAppFields(output)
+    }),
+
+    propose_changes: tool({
+      description:
+        "Shows the user a card with changes to their mail and an Apply button. Nothing changes until the user clicks it. " +
+        "A later turn of the conversation shows the status of every change: proposed, done, failed, skipped (the user unticked it) or undone.",
+      inputSchema: z.object({
+        changes: z
+          .array(
+            z.object({
+              accountId: z.string(),
+              ids: z.array(z.string()).min(1).describe("Mail ids from search_mail."),
+              action: z.enum(MAIL_CHANGE_ACTIONS),
+              target: z
+                .string()
+                .optional()
+                .describe(
+                  "For move the folder id from list_folders, for add_topic and remove_topic the topic name from list_topics. Otherwise leave it out."
+                )
+            })
+          )
+          .min(1)
+          .describe("Topics belong to threads, so a topic change covers the whole thread of a mail.")
+      }),
+      execute: async ({ changes }): Promise<ProposeChangesOutput> =>
+        prepareProposal(
+          changes.map((request) => ({ ...request, accountId: requireAccount(request.accountId).id }))
+        ),
+      toModelOutput: ({ output }) => describeProposal(output)
     })
   };
 }

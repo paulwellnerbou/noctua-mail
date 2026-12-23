@@ -22,6 +22,7 @@ import { Badge, Button, DropdownMenu, TextField } from "@radix-ui/themes";
 import { badgeColors } from "@/lib/ui/badgeColors";
 import { SEARCH_BADGE_OPTIONS, SEARCH_FIELD_OPTIONS } from "@/lib/ui/searchFilters";
 import type { Account, Folder } from "@/lib/data";
+import { folderPathLabel } from "@/lib/mailboxPaths";
 import type { SyncTriggerOptions } from "./types";
 import styles from "./TopBar.module.css";
 import TooltipIconButton from "@/app/components/TooltipIconButton";
@@ -166,18 +167,7 @@ export default function TopBar({
   const currentFolderId =
     searchScope === "folder" ? activeFolderId : lastFolderId || accountFolders[0]?.id || "";
   const currentFolder = currentFolderId ? folderById.get(currentFolderId) ?? null : null;
-  const currentFolderPath = (() => {
-    if (!currentFolder) return "";
-    const parts = [currentFolder.name];
-    let parentId = currentFolder.parentId ?? null;
-    while (parentId) {
-      const parent = folderById.get(parentId);
-      if (!parent) break;
-      parts.unshift(parent.name);
-      parentId = parent.parentId ?? null;
-    }
-    return parts.join("/");
-  })();
+  const currentFolderPath = currentFolder ? folderPathLabel(currentFolder, folderById) : "";
   const menuCheckboxLabel = (
     checked: boolean,
     label: React.ReactNode,

@@ -60,7 +60,7 @@ function applyMutationsToFlagSet(existing: string[], mutations: FlagMutation[]) 
 // a valid IMAP target: positive integer UID and a non-empty trimmed mailbox
 // path. Flag mutations rejected by IMAP grouping must not produce a local
 // DB write either, otherwise the row drifts away from the upstream state.
-function hasValidImapMetadata(message: {
+export function hasValidImapMetadata(message: {
   mailboxPath?: string | null;
   imapUid?: number | null;
 }) {
@@ -139,6 +139,8 @@ export async function applyFlagMutationsToMessages(params: {
   value: boolean;
   targets: BulkFlagMutationTarget[];
   clientId?: string;
+  /** Leaves mails alone, and out of the result, where the mail server refuses the change. */
+  skipRefused?: boolean;
 }): Promise<BulkFlagMutationResult[]> {
   const mutations = buildFlagMutations({
     flag: params.flag,
@@ -173,15 +175,18 @@ export async function applyFlagMutationsToMessages(params: {
 
   const results: BulkFlagMutationResult[] = [];
   for (const groupTargets of groups.values()) {
+    let refused = false;
     for (const mutation of mutations) {
-      await updateImapFlagsBulk(
+      const accepted = await updateImapFlagsBulk(
         params.account,
         groupTargets.map((t) => ({ mailboxPath: t.mailboxPath, uid: t.imapUid })),
         mutation.flag,
         mutation.value,
         params.clientId
       );
+      if (!accepted) refused = true;
     }
+    if (refused && params.skipRefused) continue;
     const groupResults: BulkFlagMutationResult[] = groupTargets.map((target) => ({
       messageId: target.messageId,
       flags: applyMutationsToFlagSet(target.flags, mutations)
