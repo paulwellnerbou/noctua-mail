@@ -1,10 +1,11 @@
 import { lookup as dnsLookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { connect, isIP } from "node:net";
 
 /**
  * Classifies an IPv4 or IPv6 address literal as "public" (routable on the
  * public internet) or not. Non-public ranges include loopback, link-local,
- * RFC 1918 private, unspecified, and multicast addresses.
+ * RFC 1918 private, shared (carrier-grade NAT), unspecified, multicast and
+ * reserved addresses. IPv6 addresses that embed an IPv4 address count as that.
  *
  * Returns `false` for any string that is not a valid IP literal.
  */
@@ -34,8 +35,14 @@ function isPublicIpv4(addr: string): boolean {
   if (a === 172 && b >= 16 && b <= 31) return false;
   // 192.168.0.0/16 — RFC 1918 private
   if (a === 192 && b === 168) return false;
-  // 224.0.0.0/4 — multicast
-  if (a >= 224 && a <= 239) return false;
+  // 100.64.0.0/10 — shared address space, used by providers and VPNs
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  // 192.0.0.0/24 — protocol assignments
+  if (a === 192 && b === 0 && octets[2] === 0) return false;
+  // 198.18.0.0/15 — network benchmarks
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  // 224.0.0.0/4 — multicast, 240.0.0.0/4 — reserved and broadcast
+  if (a >= 224) return false;
 
   return true;
 }
@@ -54,17 +61,11 @@ function isPublicIpv6(addr: string): boolean {
   const groups = expandIpv6(lower);
   if (!groups) return false;
 
-  // IPv4-mapped in hex form: URL parsing turns [::ffff:127.0.0.1] into [::ffff:7f00:1].
-  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
-    return isPublicIpv4(
-      [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff].join(".")
-    );
-  }
+  // 64:ff9b:1::/48 — NAT64 for local use
+  if (groups[0] === 0x64 && groups[1] === 0xff9b && groups[2] === 1) return false;
+  const embedded = embeddedIpv4(groups);
+  if (embedded) return isPublicIpv4(embedded);
 
-  // unspecified ::
-  if (groups.every((g) => g === 0)) return false;
-  // loopback ::1
-  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return false;
   // multicast ff00::/8
   if ((groups[0] & 0xff00) === 0xff00) return false;
   // link-local fe80::/10
@@ -73,6 +74,24 @@ function isPublicIpv6(addr: string): boolean {
   if ((groups[0] & 0xfe00) === 0xfc00) return false;
 
   return true;
+}
+
+/**
+ * The IPv4 address that a gateway or the operating system may connect to in
+ * place of the IPv6 address. URL parsing writes it in hex: [::ffff:127.0.0.1]
+ * becomes [::ffff:7f00:1].
+ */
+function embeddedIpv4(groups: number[]): string | null {
+  const dotted = (high: number, low: number) =>
+    [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
+  // 2002::/16 — 6to4
+  if (groups[0] === 0x2002) return dotted(groups[1], groups[2]);
+  const isZero = (from: number, to: number) => groups.slice(from, to).every((g) => g === 0);
+  // ::ffff:0:0/96 — IPv4-mapped, ::/96 — IPv4-compatible, with :: and ::1 in it
+  const isMapped = isZero(0, 5) && (groups[5] === 0xffff || groups[5] === 0);
+  // 64:ff9b::/96 — NAT64
+  const isNat64 = groups[0] === 0x64 && groups[1] === 0xff9b && isZero(2, 6);
+  return isMapped || isNat64 ? dotted(groups[6], groups[7]) : null;
 }
 
 /**
@@ -185,33 +204,77 @@ export async function assertPublicUrl(
 
 const UNREACHABLE_CODES = new Set(["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH"]);
 
+const CONNECT_TIMEOUT_MS = 2000;
+
+type AcceptsConnection = (address: string, port: number) => Promise<boolean>;
+
+const acceptsConnection: AcceptsConnection = (address, port) =>
+  new Promise((resolve) => {
+    const socket = connect({ host: address, port });
+    const finish = (accepted: boolean) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(accepted);
+    };
+    const timer = setTimeout(() => finish(false), CONNECT_TIMEOUT_MS);
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
+
+/** Waits for `promise`, but no longer than until `signal` aborts. */
+async function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  let onAbort = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort);
+  });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 /**
  * Requests a URL that `assertPublicUrl` accepted from the very addresses it
  * checked. A plain `fetch` resolves the name again, and a hostile DNS server
  * can answer that second query with a private address.
+ *
+ * Never follows a redirect, because its target is unchecked: it fails, or
+ * returns the redirect itself with `redirect: "manual"`.
  */
 export async function fetchPublicUrl(
   { url, resolved }: PublicUrl,
   init: RequestInit = {},
-  doFetch: typeof fetch = fetch
+  doFetch: typeof fetch = fetch,
+  accepts: AcceptsConnection = acceptsConnection
 ): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("Host", url.host);
   const pinnedInit: BunFetchRequestInit = {
     ...init,
     headers,
-    redirect: "error",
+    redirect: init.redirect === "manual" ? "manual" : "error",
     // The certificate must still belong to the name, not to the address.
     ...(isIP(url.hostname.replace(/^\[|\]$/g, "")) ? {} : { tls: { serverName: url.hostname } })
   };
   // IPv4 first: hosts without IPv6, such as most containers, still get IPv6 addresses from DNS.
   const addresses = [...resolved].sort((a, b) => isIP(a) - isIP(b));
+  const port = Number(url.port) || (url.protocol === "https:" ? 443 : 80);
   let failure: unknown;
-  for (const address of addresses) {
+  for (const [index, address] of addresses.entries()) {
+    // `fetch` has no connect timeout: an address that drops packets would block it for minutes.
+    const isLast = index === addresses.length - 1;
+    if (!isLast && !(await untilAborted(accepts(address, port), init.signal))) continue;
     const pinned = new URL(url);
     pinned.hostname = isIP(address) === 6 ? `[${address}]` : address;
     try {
-      return await doFetch(pinned.href, pinnedInit);
+      const response = await doFetch(pinned.href, pinnedInit);
+      // Callers resolve relative links against this, so it must name the host, not the address.
+      Object.defineProperty(response, "url", { value: url.href });
+      return response;
     } catch (error) {
       // Only a connection that never came about may be repeated: the request could cost money.
       if (!UNREACHABLE_CODES.has((error as { code?: string }).code ?? "")) throw error;
@@ -219,4 +282,76 @@ export async function fetchPublicUrl(
     }
   }
   throw failure;
+}
+
+export class PublicUrlRejectedError extends Error {
+  readonly reason: AssertPublicUrlRejectionReason;
+  constructor(reason: AssertPublicUrlRejectionReason, subject = "URL") {
+    super(`${subject} rejected (${reason})`);
+    this.name = "PublicUrlRejectedError";
+    this.reason = reason;
+  }
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 5;
+
+/** The request for the next hop, changed the way the fetch standard prescribes. */
+function redirectedInit(init: RequestInit, status: number, from: URL, to: URL): RequestInit {
+  const headers = new Headers(init.headers);
+  if (from.origin !== to.origin) {
+    for (const name of ["authorization", "cookie", "proxy-authorization"]) headers.delete(name);
+  }
+  const method = (init.method ?? "GET").toUpperCase();
+  const becomesGet =
+    status === 303 ? method !== "GET" && method !== "HEAD" : status < 303 && method === "POST";
+  if (!becomesGet) return { ...init, headers };
+  for (const name of [...headers.keys()]) {
+    if (name.startsWith("content-")) headers.delete(name);
+  }
+  return { ...init, headers, method: "GET", body: undefined };
+}
+
+/**
+ * Drop-in for `fetch` with an untrusted URL: checks the URL and every redirect
+ * target with `assertPublicUrl` and connects only to the checked addresses.
+ * Throws `PublicUrlRejectedError` when a check fails.
+ *
+ * `redirectedGetProtocols` replaces `protocols` for redirect targets that are
+ * requested with GET, so without the original body.
+ */
+export async function fetchUntrustedUrl(
+  rawUrl: string | URL,
+  init: RequestInit = {},
+  options: {
+    lookup?: LookupFn;
+    protocols?: readonly string[];
+    redirectedGetProtocols?: readonly string[];
+    fetch?: typeof fetch;
+  } = {}
+): Promise<Response> {
+  const redirect = init.redirect ?? "follow";
+  let target = String(rawUrl);
+  let protocols = options.protocols;
+  let request: RequestInit = { ...init, redirect: redirect === "follow" ? "manual" : redirect };
+  for (let redirects = 0; ; redirects += 1) {
+    const checked = await untilAborted(
+      assertPublicUrl(target, { lookup: options.lookup, protocols }),
+      init.signal
+    );
+    if (!checked.ok) throw new PublicUrlRejectedError(checked.reason);
+    const response = await fetchPublicUrl(checked, request, options.fetch);
+    const location = response.headers.get("location");
+    if (redirect !== "follow" || !REDIRECT_STATUSES.has(response.status) || !location) {
+      return response;
+    }
+    await response.body?.cancel();
+    if (redirects === MAX_REDIRECTS) throw new Error("Too many redirects");
+    const next = new URL(location, checked.url);
+    request = redirectedInit(request, response.status, checked.url, next);
+    target = next.href;
+    if ((request.method ?? "GET").toUpperCase() === "GET") {
+      protocols = options.redirectedGetProtocols ?? options.protocols;
+    }
+  }
 }

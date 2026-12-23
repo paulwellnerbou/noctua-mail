@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAccountAndMessageContext } from "@/app/api/_helpers/message/routeHelpers";
 import { getAccountIdFromParams, type AccountRouteParams } from "@/app/api/_helpers/accountContext";
-import { assertPublicUrl, type LookupFn } from "@/lib/net/urlSafety";
+import { fetchUntrustedUrl, PublicUrlRejectedError, type LookupFn } from "@/lib/net/urlSafety";
 
 type Params = AccountRouteParams & {
   params: Promise<{ accountId?: string; messageId?: string }>;
@@ -13,15 +13,10 @@ type Params = AccountRouteParams & {
  * guard has a single chokepoint.
  *
  * SSRF-critical: `targetUrl` comes from an attacker-controlled email header
- * (`List-Unsubscribe`). We validate it through `assertPublicUrl` (which
- * enforces https and rejects loopback / RFC 1918 / link-local / multicast /
- * IPv6 unique-local hosts — both literal and DNS-resolved) before issuing
- * any server-side request.
- *
- * Residual risk: the fetch keeps `redirect: "follow"`, so a 3xx Location
- * header can still land on a private IP after the initial check passes.
- * Walking the redirect chain manually with per-hop validation is a bigger
- * change deferred for later.
+ * (`List-Unsubscribe`). `fetchUntrustedUrl` enforces https and rejects
+ * loopback / RFC 1918 / link-local / multicast / IPv6 unique-local hosts, both
+ * literal and DNS-resolved, for the URL itself and for every redirect target.
+ * Plain http is accepted only for the page a sender redirects to afterwards.
  */
 export type OneClickUnsubscribeResult =
   | { ok: true; status: number }
@@ -35,25 +30,22 @@ export async function performOneClickUnsubscribe(
     timeoutMs?: number;
   }
 ): Promise<OneClickUnsubscribeResult> {
-  const validated = await assertPublicUrl(targetUrl, { lookup: options?.lookup });
-  if (!validated.ok) {
-    return {
-      ok: false,
-      status: 400,
-      message: `Unsubscribe URL rejected: ${validated.reason}`
-    };
-  }
-
-  const fetchImpl = options?.fetchImpl ?? fetch;
   const timeoutMs = options?.timeoutMs ?? 15000;
   try {
-    const res = await fetchImpl(validated.url.toString(), {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: "List-Unsubscribe=One-Click",
-      redirect: "follow",
-      signal: AbortSignal.timeout(timeoutMs)
-    });
+    const res = await fetchUntrustedUrl(
+      targetUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "List-Unsubscribe=One-Click",
+        signal: AbortSignal.timeout(timeoutMs)
+      },
+      {
+        fetch: options?.fetchImpl,
+        lookup: options?.lookup,
+        redirectedGetProtocols: ["http:", "https:"]
+      }
+    );
     if (res.ok) {
       return { ok: true, status: res.status };
     }
@@ -63,6 +55,13 @@ export async function performOneClickUnsubscribe(
       message: `Unsubscribe request returned status ${res.status}`
     };
   } catch (error) {
+    if (error instanceof PublicUrlRejectedError) {
+      return {
+        ok: false,
+        status: 400,
+        message: `Unsubscribe URL rejected: ${error.reason}`
+      };
+    }
     const msg = error instanceof Error ? error.message : "Network error";
     return { ok: false, status: 502, message: `Unsubscribe request failed: ${msg}` };
   }
@@ -73,7 +72,7 @@ export async function performOneClickUnsubscribe(
  * mailto URLs. The header format is: <url1>, <url2>, ...
  *
  * `http:` and `https:` are kept in separate buckets because the one-click
- * POST path can only safely use `https:` (RFC 8058; `assertPublicUrl`
+ * POST path can only safely use `https:` (RFC 8058; `fetchUntrustedUrl`
  * rejects `http:` as `unsupported-protocol`). Lumping them together would
  * make a header like `<http://evil/>, <https://legit/>` pick the
  * attacker's `http` URL, fail validation, and silently skip the valid
@@ -157,7 +156,7 @@ export async function POST(request: Request, { params }: Params) {
   // Case 1: RFC 8058 one-click (has List-Unsubscribe-Post + HTTPS URL).
   // Server-side fetch — https-only, and validated before sending (SSRF
   // guard). We deliberately skip `urls.http` here because RFC 8058 says
-  // one-click SHOULD be https and `assertPublicUrl` rejects http anyway.
+  // one-click SHOULD be https and `fetchUntrustedUrl` rejects http anyway.
   if (hasOneClick && urls.https.length > 0) {
     const targetUrl = urls.https[0];
     const result = await performOneClickUnsubscribe(targetUrl);
