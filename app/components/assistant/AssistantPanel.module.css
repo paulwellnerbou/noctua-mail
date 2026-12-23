@@ -104,3 +104,57 @@
 .scope {
   max-width: 250px;
 }
+
+.changes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.changeGroup {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 4px;
+}
+
+.changeList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.change {
+  display: flex;
+  gap: 7px;
+  padding: 3px 0;
+}
+
+.changeState {
+  flex: 0 0 16px;
+  padding-top: 2px;
+}
+
+.changeMail {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.changeText {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changeSource {
+  color: var(--muted);
+  font-size: 11px;
+}

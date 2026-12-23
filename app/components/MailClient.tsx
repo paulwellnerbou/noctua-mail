@@ -26,6 +26,7 @@ import dynamic from "next/dynamic";
 import { AccountDateFormatProvider } from "./AccountDateFormatContext";
 import { AccountCalendarTimeZoneProvider } from "./AccountCalendarTimeZoneContext";
 import { resolveAccountCalendarTimeZone } from "@/lib/accountSettings";
+import type { MailUpdates } from "@/lib/assistant/changes";
 import LoginOverlay from "./auth/LoginOverlay";
 import { useSearchInput } from "./mailclient/useSearchInput";
 import FolderSidebarPane from "./mailclient/folder/FolderSidebarPane";
@@ -2617,6 +2618,27 @@ export default function MailClient({
     } catch {
       reportError("Failed to undo message move.");
     }
+  };
+
+  const handleAssistantChanges = (updates: MailUpdates[]) => {
+    const own = updates.find((update) => update.accountId === activeAccountId);
+    if (!own) return;
+    const { moved, flagsByMailId, topicsByThreadId } = own;
+    // A moved mail gets a new UID and would otherwise be announced as new.
+    seedNotificationDedupKeys(moved.flatMap(({ messageId }) => (messageId ? [messageId] : [])));
+    evictMessageCaches(moved.map(({ id }) => id));
+    Object.entries(flagsByMailId).forEach(([id, flags]) => updateThreadCacheWithFlags(id, flags));
+    setViewMessage((prev) => {
+      const flags = prev && flagsByMailId[prev.id];
+      return flags ? applyFlagsToMessage(prev, flags) : prev;
+    });
+    const topics = new Map(Object.entries(topicsByThreadId));
+    applyThreadTopicUpdates(topics);
+    if (topics.size > 0) void refreshTopicStats(activeAccountId);
+    // Drops list responses that were requested before the changes.
+    markMessagesMutated();
+    void refreshFolders();
+    void refreshMailboxData();
   };
 
   const handleDiscardDraft = useCallback(
@@ -5719,6 +5741,7 @@ export default function MailClient({
                 if (currentAccount) startEditAccount(currentAccount, "assistant");
               }}
               onOpenMail={handleOpenCalendarMessage}
+              onMailChanged={handleAssistantChanges}
             />
           </SidePanelSlot>
         )}

@@ -302,8 +302,8 @@ export default function AssistantTabContent({
           </Callout.Icon>
           <Callout.Text>
             When you ask a question, the mails needed to answer it are sent to this provider, which
-            bills your account for the usage. The assistant can only read; it cannot send, move or
-            delete mail.
+            bills your account for the usage. The assistant changes mail only when you apply what
+            it proposes, and it cannot send mail.
           </Callout.Text>
           {provider.dataNote && <Callout.Text>{provider.dataNote}</Callout.Text>}
         </Callout.Root>

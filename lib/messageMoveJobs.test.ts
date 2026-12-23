@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Account } from "@/lib/data";
 
-const updateMessageFolder = mock(async () => undefined);
+const updateMessageFolder = mock<typeof import("./db")["updateMessageFolder"]>(
+  async () => undefined
+);
 const moveImapMessages = mock<typeof import("./mail/imap")["moveImapMessages"]>(
   async () => new Map<number, number | null>()
 );
@@ -9,6 +11,10 @@ const moveImapMessages = mock<typeof import("./mail/imap")["moveImapMessages"]>(
 const actualDb = await import("./db");
 const actualImap = await import("./mail/imap");
 const { upsertAccount } = actualDb;
+// Taken before the stubs, because `mock.module` also changes what the modules
+// above export.
+const { updateMessageFolder: writeMessageFolder } = actualDb;
+const { moveImapMessages: sendImapMoves } = actualImap;
 
 mock.module("@/lib/db", () => ({
   ...actualDb,
@@ -56,6 +62,13 @@ beforeEach(async () => {
   moveImapMessages.mockReset();
   await upsertAccount(account);
   await waitForMessageMoveJobsIdle(account.id);
+});
+
+// `mock.restore` leaves module stubs in place, so test files that run later
+// would still get them.
+afterAll(() => {
+  updateMessageFolder.mockImplementation(writeMessageFolder);
+  moveImapMessages.mockImplementation(sendImapMoves);
 });
 
 describe("message move jobs", () => {

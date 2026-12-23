@@ -108,10 +108,9 @@ export async function moveImapMessages(
       },
       () => client.messageMove(normalizedUids, destination, { uid: true })
     );
-    const destinationUidMap =
-      result && typeof result === "object" && result.uidMap instanceof Map
-        ? result.uidMap
-        : null;
+    // imapflow reports a refusal by the server only through this value.
+    if (!result) throw new Error(`The mail server refused the move to "${destination}".`);
+    const destinationUidMap = result.uidMap instanceof Map ? result.uidMap : null;
     return new Map(
       normalizedUids.map((uid) => {
         const destinationUid = destinationUidMap?.get(uid);

@@ -40,7 +40,7 @@ Access via the "Show related" option in the message action menu or search with `
 Ask an AI about your mail inside the app, for example what was important in the last days, what could be spam, or what could be filed elsewhere:
 - **Your own AI account** – Each user sets up a provider, API key and model under Account settings → Assistant: Claude, OpenAI, Google Gemini, or any OpenAI-compatible server
 - **All mailboxes** – Questions cover every account of the user. Single accounts can be excluded for good or left out of one conversation
-- **Read-only** – The assistant can search and read mail, folders and topics. It cannot change, move or send anything
+- **Changes on approval** – Ask it to sort or clean up, and it shows a card with the changes: move mails to existing folders, add or remove topics, mark as read, flag or to-do. Untick what you don't want and click Apply; Undo takes the changes back. Nothing changes without that click, and it cannot send mail or delete it for good
 - **Answers link to the mails** they are based on, and never load external images or link to web pages
 
 The mails needed to answer a question are sent to the chosen provider.

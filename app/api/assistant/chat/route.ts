@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { errorResponse } from "@/app/api/_helpers/response";
+import { getAssistantAccounts } from "@/lib/assistant/accounts";
 import { streamAssistantAnswer } from "@/lib/assistant/chat";
 import { AssistantError, createAssistantModel } from "@/lib/assistant/providerClient";
 import { isAssistantConfigured } from "@/lib/assistant/settings";
 import { requireSessionOr401 } from "@/lib/auth";
 import { isValidCalendarTimeZone } from "@/lib/calendarTimezones";
-import { getAccountsForUser, getUserAssistantSettings } from "@/lib/serverDb";
+import { getUserAssistantSettings } from "@/lib/serverDb";
 
 export const runtime = "nodejs";
 
@@ -23,9 +24,9 @@ export async function POST(request: Request) {
   const body = (await request.json().catch(() => null)) as ChatRequest | null;
   if (!body) return errorResponse("Invalid request body.", 400);
 
-  const allowed = (await getAccountsForUser(session.userId))
-    .filter((account) => !settings.excludedAccountIds.includes(account.id))
-    .map(({ id, name, email }) => ({ id, name, email }));
+  const allowed = (await getAssistantAccounts(session.userId, settings)).map(
+    ({ id, name, email }) => ({ id, name, email })
+  );
   const accounts = body.accountId
     ? allowed.filter((account) => account.id === body.accountId)
     : allowed;

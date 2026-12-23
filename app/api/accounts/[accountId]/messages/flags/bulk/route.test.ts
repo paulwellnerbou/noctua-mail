@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Account } from "@/lib/data";
 import { sealSession, type SessionData } from "@/lib/auth";
 import type { StoredMessageSummary } from "@/lib/db";
@@ -19,6 +19,15 @@ import { applyFlagMutationsToMessages } from "@/lib/messageFlagMutation";
 const actualDb = await import("@/lib/db");
 const actualServerImap = await import("@/lib/serverImap");
 const actualServerDb = await import("@/lib/serverDb");
+
+// Taken before the stubs, because `mock.module` also changes what the modules
+// above export.
+const { getStoredMessagesByIds: readStoredMessagesByIds } = actualDb;
+const { updateImapFlagsBulk: sendImapFlagsBulk } = actualServerImap;
+const {
+  bulkUpdateMessageFlags: writeMessageFlags,
+  recomputeThreadsForAccount: recomputeThreads
+} = actualServerDb;
 
 let storedRows: StoredMessageSummary[] = [];
 const getStoredMessagesByIds = mock<typeof actualDb.getStoredMessagesByIds>(async () => storedRows);
@@ -105,6 +114,15 @@ beforeEach(() => {
   bulkUpdateMessageFlags.mockResolvedValue(undefined);
   recomputeThreadsForAccount.mockReset();
   recomputeThreadsForAccount.mockResolvedValue(undefined);
+});
+
+// `mock.restore` leaves module stubs in place, so test files that run later
+// would still get them.
+afterAll(() => {
+  getStoredMessagesByIds.mockImplementation(readStoredMessagesByIds);
+  updateImapFlagsBulk.mockImplementation(sendImapFlagsBulk);
+  bulkUpdateMessageFlags.mockImplementation(writeMessageFlags);
+  recomputeThreadsForAccount.mockImplementation(recomputeThreads);
 });
 
 describe("POST /messages/flags/bulk", () => {

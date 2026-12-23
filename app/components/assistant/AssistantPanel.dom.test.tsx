@@ -2,7 +2,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
+import type { MailChange, MailUpdates, ProposeChangesOutput } from "@/lib/assistant/changes";
 import {
+  ASSISTANT_CHANGES_PATH,
   ASSISTANT_CHAT_PATH,
   ASSISTANT_SETTINGS_PATH,
   type AssistantSettingsView
@@ -37,16 +39,17 @@ const mail = {
   subject: "Contract"
 };
 
-function answerStream(text: string) {
+const searchResult = {
+  mails: [mail],
+  accounts: [{ accountId: "acc-2", total: 1, hasMore: false }]
+};
+
+function answerStream(text: string, toolName = "search_mail", output: unknown = searchResult) {
   const chunks = [
     { type: "start" },
     { type: "start-step" },
-    { type: "tool-input-available", toolCallId: "c1", toolName: "search_mail", input: {} },
-    {
-      type: "tool-output-available",
-      toolCallId: "c1",
-      output: { mails: [mail], accounts: [{ accountId: "acc-2", total: 1, hasMore: false }] }
-    },
+    { type: "tool-input-available", toolCallId: "c1", toolName, input: {} },
+    { type: "tool-output-available", toolCallId: "c1", output },
     { type: "finish-step" },
     { type: "start-step" },
     { type: "text-start", id: "t1" },
@@ -63,14 +66,22 @@ function answerStream(text: string) {
   );
 }
 
-function renderPanel(settings: AssistantSettingsView, chat: () => Response) {
+function renderPanel(
+  settings: AssistantSettingsView,
+  chat: () => Response,
+  applyChanges: (changes: MailChange[]) => Response = () => Response.error()
+) {
   const requests: Array<Record<string, unknown>> = [];
+  const mailUpdates: MailUpdates[][] = [];
   const opened: string[][] = [];
   let settingsOpened = 0;
   let stored = settings;
   const apiFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === ASSISTANT_SETTINGS_PATH) {
       return Response.json({ ok: true, settings: stored });
+    }
+    if (String(input) === ASSISTANT_CHANGES_PATH) {
+      return applyChanges(JSON.parse(String(init?.body)).changes);
     }
     expect(String(input)).toBe(ASSISTANT_CHAT_PATH);
     requests.push(JSON.parse(String(init?.body)));
@@ -85,6 +96,7 @@ function renderPanel(settings: AssistantSettingsView, chat: () => Response) {
         onClose={() => {}}
         onOpenSettings={() => (settingsOpened += 1)}
         onOpenMail={(messageId, accountId) => opened.push([messageId, accountId])}
+        onMailChanged={(updates) => mailUpdates.push(updates)}
       />
     </Theme>
   );
@@ -95,7 +107,7 @@ function renderPanel(settings: AssistantSettingsView, chat: () => Response) {
     view.rerender(panel(false));
     await act(async () => view.rerender(panel(true)));
   };
-  return { ...view, requests, opened, reopenWith, settingsOpened: () => settingsOpened };
+  return { ...view, requests, opened, mailUpdates, reopenWith, settingsOpened: () => settingsOpened };
 }
 
 describe("AssistantPanel", () => {
@@ -177,5 +189,79 @@ describe("AssistantPanel", () => {
     await screen.findByText("All fine.");
     await waitFor(() => expect(screen.queryByText("Quota used up.")).toBeNull());
     expect(view.requests).toHaveLength(2);
+  });
+
+  describe("proposed changes", () => {
+    const move = (mailId: string, target = "bills"): MailChange => ({
+      accountId: "acc-2",
+      mailId,
+      action: "move",
+      target
+    });
+    const proposal: ProposeChangesOutput = {
+      unchanged: 0,
+      changes: ["One", "Two", "Three"].map((subject) => ({
+        change: move(subject),
+        mail: { messageId: `<${subject}@example.test>`, subject, from: "a@example.test", folder: "Inbox" },
+        targetName: "Bills"
+      }))
+    };
+    const answer = () => answerStream("Please check.", "propose_changes", proposal);
+    const updates: MailUpdates[] = [
+      { accountId: "acc-2", moved: [{ id: "One" }], flagsByMailId: {}, topicsByThreadId: {} }
+    ];
+
+    test("applies only the ticked ones, takes them back, and tells the assistant", async () => {
+      const applied: MailChange[][] = [];
+      const view = renderPanel(configured, answer, (changes) => {
+        applied.push(changes);
+        const results = changes.map((change) =>
+          change.mailId === "Three"
+            ? { status: "failed", error: "Refused." }
+            : { status: "done", undo: move(change.mailId, "inbox") }
+        );
+        return Response.json({ ok: true, results, updates });
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Sort my inbox" }));
+      await screen.findByText("Move to Bills");
+      expect(applied).toEqual([]);
+
+      fireEvent.click(screen.getByRole("checkbox", { name: "Include Two" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Apply 2 changes" }));
+      expect(await screen.findByText("1 change made, 1 failed")).toBeTruthy();
+      expect(applied[0]).toEqual([move("One"), move("Three")]);
+      expect(screen.getByText("Refused.")).toBeTruthy();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(view.mailUpdates).toEqual([updates]);
+
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      expect(await screen.findByText("1 undone, 1 failed")).toBeTruthy();
+      expect(applied[1]).toEqual([move("One", "inbox")]);
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "And now?" } });
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+      await waitFor(() => expect(view.requests).toHaveLength(2));
+      const sent = JSON.stringify(view.requests[1]?.messages);
+      for (const status of ["undone", "skipped", "failed"]) {
+        expect(sent).toContain(`"status":"${status}"`);
+      }
+    });
+
+    test("ticks a whole group and keeps the card open when applying fails", async () => {
+      renderPanel(configured, answer, () =>
+        Response.json({ ok: false, message: "Signed out." }, { status: 401 })
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Sort my inbox" }));
+      const all = await screen.findByRole("checkbox", { name: "Include all: Move to Bills" });
+      fireEvent.click(all);
+      expect(
+        screen.getByRole("button", { name: "Apply 0 changes" }).hasAttribute("disabled")
+      ).toBe(true);
+      fireEvent.click(all);
+      fireEvent.click(await screen.findByRole("button", { name: "Apply 3 changes" }));
+      expect(await screen.findByText("Signed out.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Apply 3 changes" })).toBeTruthy();
+    });
   });
 });

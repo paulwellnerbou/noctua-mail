@@ -60,7 +60,7 @@ function applyMutationsToFlagSet(existing: string[], mutations: FlagMutation[]) 
 // a valid IMAP target: positive integer UID and a non-empty trimmed mailbox
 // path. Flag mutations rejected by IMAP grouping must not produce a local
 // DB write either, otherwise the row drifts away from the upstream state.
-function hasValidImapMetadata(message: {
+export function hasValidImapMetadata(message: {
   mailboxPath?: string | null;
   imapUid?: number | null;
 }) {

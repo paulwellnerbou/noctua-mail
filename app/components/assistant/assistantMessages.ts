@@ -1,4 +1,5 @@
 import type { AssistantUIMessage } from "@/lib/assistant/chat";
+import type { ProposeChangesOutput } from "@/lib/assistant/changes";
 import type { AssistantMailRow } from "@/lib/assistant/mailTools";
 
 type AssistantPart = AssistantUIMessage["parts"][number];
@@ -7,7 +8,8 @@ const RUNNING_LABELS: Partial<Record<AssistantPart["type"], string>> = {
   "tool-list_folders": "Looking at your folders…",
   "tool-list_topics": "Looking at your topics…",
   "tool-search_mail": "Searching your mail…",
-  "tool-read_mail": "Reading mails…"
+  "tool-read_mail": "Reading mails…",
+  "tool-propose_changes": "Preparing the changes…"
 };
 
 /** Names a mail in answers. The same mail can be in several accounts under one id. */
@@ -22,6 +24,12 @@ export function collectMails(messages: AssistantUIMessage[]) {
     part.output.mails.forEach((mail) => mails.set(mailKey(mail.accountId, mail.id), mail));
   }
   return mails;
+}
+
+/** The changes a part proposes, if it is a proposal with something to change. */
+export function getProposal(part: AssistantPart): ProposeChangesOutput | null {
+  if (part.type !== "tool-propose_changes" || part.state !== "output-available") return null;
+  return part.output.changes.length > 0 ? part.output : null;
 }
 
 /** What the assistant is doing right now, for the time before text arrives. */
@@ -55,8 +63,10 @@ const END_NOTES = {
 /** Why a finished answer may be incomplete, or "". */
 export function describeEnd(message: AssistantUIMessage): string {
   if (message.metadata?.endedBy) return END_NOTES[message.metadata.endedBy];
-  const hasText = message.parts.some((part) => part.type === "text" && part.text);
-  return hasText ? "" : "Stopped before there was an answer.";
+  const hasAnswer = message.parts.some(
+    (part) => (part.type === "text" && part.text) || getProposal(part)
+  );
+  return hasAnswer ? "" : "Stopped before there was an answer.";
 }
 
 /** The chat reports a refused request with the raw response body as message. */
