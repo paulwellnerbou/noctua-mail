@@ -1,5 +1,8 @@
 export type SyncMode = "full" | "recent" | "new" | "repair";
 
+/** How far back a "recent" sync looks. */
+export const RECENT_SYNC_WINDOW_MS = 1000 * 60 * 60 * 24 * 30;
+
 export type FolderConsistencyReason =
   | "uid-validity-mismatch"
   | "count-mismatch"
@@ -85,7 +88,7 @@ export function determineFolderConsistency(params: FolderConsistencyParams): Fol
   }
   if (typeof remoteLastUid === "number") {
     if (local.highestUid === null) {
-      if (remoteLastUid > 0) {
+      if (remoteLastUid > 0 && remote.count !== 0) {
         reasons.push("unsynced-folder");
       }
     } else if (local.highestUid > remoteLastUid) {
@@ -101,12 +104,11 @@ export function determineFolderConsistency(params: FolderConsistencyParams): Fol
       [
         "uid-validity-mismatch",
         "missing-local-highest-uid",
-        "unsynced-folder",
         "local-highest-uid-exceeds-remote"
       ].includes(reason)
     )
       ? "full"
-      : reasons.includes("count-mismatch")
+      : reasons.includes("count-mismatch") || reasons.includes("unsynced-folder")
         ? "repair"
         : reasons.includes("remote-has-newer-uids")
           ? "new"

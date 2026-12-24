@@ -23,8 +23,9 @@ export type NewSyncFolderDecision = {
   mailboxPath: string;
   uidNext: number | null;
   skip: boolean;
+  mode: "new" | "repair";
   reason:
-    | "baseline-unsynced-folder"
+    | "missing-older-mail"
     | "no-new-uids"
     | "has-new-uids"
     | "missing-uid-next"

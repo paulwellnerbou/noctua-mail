@@ -1,15 +1,20 @@
 import type { Account } from "@/lib/data";
 import { getFolders } from "@/lib/serverDb";
-import { planImapNewSyncFolders } from "@/lib/mail/imap";
+import { planImapNewSyncFolders, type NewSyncFolderDecision } from "@/lib/mail/imap";
 import { getSyncJob, startSyncJob, type SyncJob } from "@/lib/syncJobs";
 
 const POLL_INTERVAL_MS = 1_000;
 const TIMEOUT_MS = 120_000;
+// Stays well below the queue limit in `syncJobs`, above which jobs lose their
+// folder. The next check picks up the remaining folders.
+const MAX_OLDER_MAIL_JOBS = 20;
 
 export type NewMailCheckResult = {
   ok: boolean;
   foldersChecked: number;
   foldersWithNewMail: number;
+  /** Folders whose older mail is being loaded in the background; not waited for. */
+  foldersLoadingOlderMail: number;
   jobIds: string[];
   timedOut?: true;
   jobs: Pick<SyncJob, "id" | "status" | "result" | "error">[];
@@ -24,26 +29,25 @@ export async function runNewMailCheck(
   const folderIds = folders.filter((f) => f.accountId === accountId).map((f) => f.id);
 
   if (folderIds.length === 0) {
-    return { ok: true, foldersChecked: 0, foldersWithNewMail: 0, jobIds: [], jobs: [] };
-  }
-
-  const decisions = await planImapNewSyncFolders(account, folderIds, clientId);
-  const foldersToSync = decisions.filter((d) => !d.skip);
-
-  if (foldersToSync.length === 0) {
     return {
       ok: true,
-      foldersChecked: decisions.length,
+      foldersChecked: 0,
       foldersWithNewMail: 0,
+      foldersLoadingOlderMail: 0,
       jobIds: [],
       jobs: []
     };
   }
 
-  const startedJobs = foldersToSync.map((d) =>
-    startSyncJob({ accountId, folderId: d.folderId, mode: "new" }, clientId)
-  );
-  const jobIds = startedJobs.map((j) => j.id);
+  const decisions = await planImapNewSyncFolders(account, folderIds, clientId);
+  const startJob = (d: NewSyncFolderDecision) =>
+    startSyncJob({ accountId, folderId: d.folderId, mode: d.mode }, clientId);
+  const foldersToSync = decisions.filter((d) => !d.skip && d.mode === "new");
+  const jobIds = foldersToSync.map((d) => startJob(d).id);
+  const olderMailJobs = decisions
+    .filter((d) => !d.skip && d.mode === "repair")
+    .slice(0, MAX_OLDER_MAIL_JOBS)
+    .map(startJob);
 
   const deadline = Date.now() + TIMEOUT_MS;
   const pending = new Set(jobIds);
@@ -69,6 +73,7 @@ export async function runNewMailCheck(
     ok: true,
     foldersChecked: decisions.length,
     foldersWithNewMail: foldersToSync.length,
+    foldersLoadingOlderMail: olderMailJobs.length,
     jobIds,
     ...(timedOut ? { timedOut: true as const } : {}),
     jobs: completedJobs

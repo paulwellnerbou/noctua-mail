@@ -66,6 +66,8 @@ export type FullSyncConfirmState = {
 export type SyncJobResult = {
   count: number;
   newMessages?: SyncNotificationMessage[];
+  /** Set while older mail of the folder is still being loaded, by this job. */
+  nextJobId?: string;
 };
 
 export type SyncJobProgressPhase =

@@ -14,8 +14,10 @@ import { decodeHTMLStrict } from "entities";
 import type { Account, Folder, Message } from "@/lib/data";
 import {
   getCategoryLinearModel,
+  getFolders,
   getLatestMessageUid,
   getMailboxState,
+  hasPendingMovesForFolder,
   saveMailboxState
 } from "@/lib/db";
 import { isCalendarAttachment, withCalendarInviteFlag } from "@/lib/messageFlags";
@@ -29,6 +31,7 @@ import {
 } from "@/lib/mail/categorization";
 import { htmlMailToText } from "@/lib/mail/htmlMailToText";
 import { buildImapMessageRowId } from "@/lib/messageIds";
+import { RECENT_SYNC_WINDOW_MS } from "@/lib/syncPolicy";
 import { getImapLogger, logImapOp } from "@/lib/mail/imapLogger";
 import { ImapFlow } from "imapflow";
 import {
@@ -69,8 +72,10 @@ export type NewSyncFolderDecision = {
   mailboxPath: string;
   uidNext: number | null;
   skip: boolean;
+  /** How to sync the folder when it is not skipped. */
+  mode: "new" | "repair";
   reason:
-    | "baseline-unsynced-folder"
+    | "missing-older-mail"
     | "no-new-uids"
     | "has-new-uids"
     | "missing-uid-next"
@@ -747,6 +752,10 @@ export async function planImapNewSyncFolders(
     await validateAndFixMailboxHighestUid(account, folderId, mailboxPath);
   }
 
+  const localCountByFolderId = new Map(
+    (await getFolders(account.id)).map((folder) => [folder.id, folder.count])
+  );
+
   return withPooledImapClient(account, logContext, async (client) => {
     const decisions: NewSyncFolderDecision[] = [];
 
@@ -756,9 +765,10 @@ export async function planImapNewSyncFolders(
         const status = await logImapOp(
           "status",
           { mailbox: mailboxPath, ...logContext },
-          () => client.status(mailboxPath, { uidNext: true, uidValidity: true })
+          () => client.status(mailboxPath, { messages: true, uidNext: true, uidValidity: true })
         );
         const uidNext = toFiniteNumber((status as { uidNext?: unknown })?.uidNext) ?? null;
+        const remoteCount = toFiniteNumber((status as { messages?: unknown })?.messages) ?? null;
         const [latestUid, mailboxState] = await Promise.all([
           getLatestMessageUid(account.id, mailboxPath),
           getMailboxState(account.id, folderId)
@@ -783,27 +793,20 @@ export async function planImapNewSyncFolders(
             mailboxPath,
             uidNext: null,
             skip: false,
+            mode: "new",
             reason: "missing-uid-next"
           };
-        } else if (highestKnownUid === null) {
-          const baselineHighestUid = Math.max(0, uidNext - 1);
-          await persistMailboxHighestUid({
-            account,
-            folderId,
-            mailboxPath,
-            highestUid: baselineHighestUid,
-            uidValidity: (status as { uidValidity?: unknown })?.uidValidity
-          });
-          decision = {
-            folderId,
-            mailboxPath,
-            uidNext,
-            skip: true,
-            reason: "baseline-unsynced-folder"
-          };
         } else {
-          const startUid = highestKnownUid + 1;
-          const skip = uidNext <= startUid;
+          const startUid = highestKnownUid === null ? 1 : highestKnownUid + 1;
+          // The watermark says nothing about gaps below it. Older mail is
+          // missing if the server holds more messages than are stored here
+          // and could have arrived above the watermark.
+          const maxNewCount = latestUid === null ? 0 : Math.max(0, uidNext - startUid);
+          const missesOlderMail =
+            remoteCount !== null &&
+            remoteCount > (localCountByFolderId.get(folderId) ?? 0) + maxNewCount &&
+            !(await hasPendingMovesForFolder(account.id, folderId));
+          const skip = !missesOlderMail && (remoteCount === 0 || uidNext <= startUid);
           // Don't update highestUid during planning - only after actual sync
           // This prevents gaps when sync fails or is interrupted
           decision = {
@@ -811,7 +814,8 @@ export async function planImapNewSyncFolders(
             mailboxPath,
             uidNext,
             skip,
-            reason: skip ? "no-new-uids" : "has-new-uids"
+            mode: missesOlderMail ? "repair" : "new",
+            reason: missesOlderMail ? "missing-older-mail" : skip ? "no-new-uids" : "has-new-uids"
           };
         }
         logNewSyncDecision({
@@ -820,12 +824,7 @@ export async function planImapNewSyncFolders(
           uidNext: decision.uidNext,
           skip: decision.skip,
           reason: decision.reason,
-          startUid:
-            decision.reason === "baseline-unsynced-folder"
-              ? decision.uidNext
-              : highestKnownUid === null
-                ? 1
-                : highestKnownUid + 1,
+          startUid: highestKnownUid === null ? 1 : highestKnownUid + 1,
           highestKnownUid,
           latestUid,
           mailboxStateHighestUid: mailboxState?.highestUid ?? null,
@@ -841,6 +840,7 @@ export async function planImapNewSyncFolders(
           mailboxPath,
           uidNext: null,
           skip: false,
+          mode: "new",
           reason: "status-error"
         };
         logNewSyncDecision({
@@ -948,7 +948,6 @@ async function resolveNewModeRange(params: {
   account: Account;
   mailboxPath: string;
   mailboxUidNext?: number;
-  mailboxUidValidity?: unknown;
 }) {
   const folderId = buildFolderId(params.account.id, params.mailboxPath);
   const [latestUid, mailboxState] = await Promise.all([
@@ -971,26 +970,6 @@ async function resolveNewModeRange(params: {
     typeof mailboxState?.highestUid === "number" && Number.isFinite(mailboxState.highestUid)
       ? mailboxState.highestUid
       : null;
-
-  if (uidNext !== null && highestKnownUid === null) {
-    const baselineHighestUid = Math.max(0, uidNext - 1);
-    await persistMailboxHighestUid({
-      account: params.account,
-      folderId,
-      mailboxPath: params.mailboxPath,
-      highestUid: baselineHighestUid,
-      uidValidity: params.mailboxUidValidity
-    });
-    return {
-      startUid: uidNext,
-      uidNext,
-      skip: true,
-      reason: "baseline-unsynced-folder",
-      highestKnownUid,
-      latestUid,
-      mailboxStateHighestUid
-    } satisfies NewModeRangeDecision;
-  }
 
   const startUid = highestKnownUid === null ? 1 : highestKnownUid + 1;
   if (uidNext !== null && uidNext <= startUid) {
@@ -1130,8 +1109,7 @@ export async function* syncImapAccountBatched(
     const newRange = await resolveNewModeRange({
       account,
       mailboxPath: mailboxToOpen,
-      mailboxUidNext,
-      mailboxUidValidity
+      mailboxUidNext
     });
     if (explicitUids.length > 0) {
       const logger = getImapLogger();
@@ -1263,19 +1241,22 @@ export async function* syncImapAccountBatched(
     const finalBatch = flushBatch(true);
     if (finalBatch) yield finalBatch;
 
-    // Only update highestUid if we actually processed messages
-    // Use the actual latest UID from the database, not server's uidNext
-    if (totalProcessed > 0) {
-      const actualLatestUid = await getLatestMessageUid(account.id, mailboxToOpen);
-      if (actualLatestUid !== null) {
-        await persistMailboxHighestUid({
-          account,
-          folderId: buildFolderId(account.id, mailboxToOpen),
-          mailboxPath: mailboxToOpen,
-          highestUid: actualLatestUid,
-          uidValidity: mailboxUidValidity
-        });
-      }
+    // A finished range is known up to its end, also where UIDs in it no longer
+    // exist. Explicit UIDs say nothing about the UIDs between them, so there
+    // only stored messages count.
+    const fetchedRangeEnd =
+      explicitUids.length === 0 && newRange.uidNext !== null ? newRange.uidNext - 1 : null;
+    const highestUid =
+      fetchedRangeEnd ??
+      (totalProcessed > 0 ? await getLatestMessageUid(account.id, mailboxToOpen) : null);
+    if (highestUid !== null) {
+      await persistMailboxHighestUid({
+        account,
+        folderId: buildFolderId(account.id, mailboxToOpen),
+        mailboxPath: mailboxToOpen,
+        highestUid,
+        uidValidity: mailboxUidValidity
+      });
     }
 
     return;
@@ -1293,7 +1274,7 @@ export async function* syncImapAccountBatched(
       ? { uid: `${resumeFromUid + 1}:*` }
       : mode === "full"
         ? { all: true }
-        : { since: new Date(Date.now() - 1000 * 60 * 60 * 24 * 30) };
+        : { since: new Date(Date.now() - RECENT_SYNC_WINDOW_MS) };
 
   const start = Date.now();
   for await (const message of client.fetch(searchCriteria, fetchQuery)) {

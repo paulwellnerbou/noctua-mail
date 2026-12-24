@@ -3,6 +3,7 @@ import {
   diffLocalAndRemoteFolderUids,
   diffLocalAndRemoteWithFlags,
   filterMissingRemoteUidsForPendingMoves,
+  planRepairBackfillPart,
   planTwoPhaseNewBackfill,
   partitionMissingRemoteUids,
   resolveOrphanedMessageFileRefs,
@@ -122,6 +123,45 @@ describe("diffLocalAndRemoteWithFlags", () => {
     expect(diff.staleMessageIds).toEqual(["msg-orphaned"]);
     expect(diff.missingRemoteUids).toEqual([]);
     expect(diff.flagUpdates).toEqual([]);
+  });
+});
+
+describe("planRepairBackfillPart", () => {
+  /** Follows the parts until none is left. */
+  function loadInParts(missing: number[], highestLocalUid: number | null, maxUids: number) {
+    const parts: number[][] = [];
+    let remaining = missing;
+    let afterUid: number | undefined;
+    do {
+      const part = planRepairBackfillPart(remaining, highestLocalUid, afterUid, maxUids);
+      parts.push(part.uids);
+      remaining = remaining.filter((uid) => !part.uids.includes(uid));
+      highestLocalUid = Math.max(highestLocalUid ?? 0, ...part.uids);
+      afterUid = part.continueAfterUid;
+    } while (afterUid !== undefined);
+    return parts;
+  }
+
+  test("loads everything at once when it fits", () => {
+    expect(planRepairBackfillPart([3, 1, 2], null, undefined, 3)).toEqual({ uids: [1, 2, 3] });
+  });
+
+  test("loads an unsynced folder oldest first", () => {
+    expect(loadInParts([1, 2, 3, 4, 5], null, 2)).toEqual([[1, 2], [3, 4], [5]]);
+  });
+
+  test("takes the newest mail into the first part when older mail is missing too", () => {
+    expect(loadInParts([1, 2, 3, 4, 5, 20], 10, 4)).toEqual([
+      [1, 2, 3, 20],
+      [4, 5]
+    ]);
+  });
+
+  test("ends when a mail cannot be loaded", () => {
+    const first = planRepairBackfillPart([1, 2, 3], null, undefined, 2);
+    expect(planRepairBackfillPart([1, 2, 3], null, first.continueAfterUid, 2)).toEqual({
+      uids: [3]
+    });
   });
 });
 

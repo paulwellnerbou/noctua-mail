@@ -112,7 +112,8 @@ function normalizeSyncPayload(payload: SyncPayload): SyncPayload {
     mode,
     fullSync: mode === "full",
     recategorizeFolder,
-    backfillUids
+    backfillUids,
+    backfillAfterUid: mode === "repair" ? payload.backfillAfterUid : undefined
   };
 }
 
@@ -126,6 +127,7 @@ function isSameSyncIntent(a: SyncPayload, b: SyncPayload) {
     (left.folderId ?? "") === (right.folderId ?? "") &&
     left.mode === right.mode &&
     Boolean(left.recategorizeFolder) === Boolean(right.recategorizeFolder) &&
+    left.backfillAfterUid === right.backfillAfterUid &&
     leftBackfill === rightBackfill
   );
 }
@@ -481,6 +483,17 @@ function spawnSyncWorker(job: SyncJob, clientId?: string) {
           job.status = "done";
           job.finishedAt = Date.now();
           job.result = streamedResult ?? parseSyncResultFromStdout(stdoutText) ?? { count: 0 };
+          if (job.result.continueAfterUid !== undefined) {
+            job.result.nextJobId = startSyncJob(
+              {
+                accountId: job.payload.accountId,
+                folderId: job.payload.folderId ?? `${job.payload.accountId}:INBOX`,
+                mode: "repair",
+                backfillAfterUid: job.result.continueAfterUid
+              },
+              clientId
+            ).id;
+          }
           job.progress = buildSyncProgressFromJob(job, {
             phase: "done",
             processed: job.result.count,

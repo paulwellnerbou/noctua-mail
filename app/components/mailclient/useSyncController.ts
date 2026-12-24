@@ -533,6 +533,13 @@ export function useSyncController({
     const selectionKey = currentKeyRef.current;
     setSyncingFolders((prev) => new Set(prev).add(folderId));
     try {
+      const refreshAfterSync = async () => {
+        if (!allowRefresh || currentKeyRef.current !== selectionKey) return;
+        setSyncCompletionVersion((v) => v + 1);
+        if (currentViewIncludesFolder(folderId)) {
+          await refreshMailboxData();
+        }
+      };
       const syncResult = await runSyncJob({
         accountId: activeAccountId,
         folderId,
@@ -543,11 +550,12 @@ export function useSyncController({
         triggerId: options?.triggerId,
         skipFullSyncConfirm: options?.skipFullSyncConfirm
       });
-      if (allowRefresh && currentKeyRef.current === selectionKey) {
-        setSyncCompletionVersion((v) => v + 1);
-        if (currentViewIncludesFolder(folderId)) {
-          await refreshMailboxData();
-        }
+      await refreshAfterSync();
+      let { nextJobId } = syncResult;
+      while (nextJobId) {
+        const partResult = await waitForSyncJob(activeAccountId, nextJobId, "repair");
+        await refreshAfterSync();
+        nextJobId = partResult.nextJobId;
       }
       return syncResult;
     } catch (error) {
@@ -706,6 +714,7 @@ export function useSyncController({
         ).filter((id): id is string => typeof id === "string" && folderIdSet.has(id));
         const remainingFolderIds = folderIds.filter((id) => !priorityFolderIds.includes(id));
 
+        const foldersMissingOlderMail: string[] = [];
         const runNewSyncRound = async (
           roundFolderIds: string[],
           refreshPerFolder: boolean
@@ -714,10 +723,15 @@ export function useSyncController({
           let candidateIds = roundFolderIds;
           try {
             const decisions = await planNewSyncCandidates(roundFolderIds);
-            const skippedIds = new Set(
-              decisions.filter((decision) => decision.skip).map((decision) => decision.folderId)
-            );
-            candidateIds = roundFolderIds.filter((id) => !skippedIds.has(id));
+            const repairIds = decisions
+              .filter((decision) => !decision.skip && decision.mode === "repair")
+              .map((decision) => decision.folderId);
+            foldersMissingOlderMail.push(...repairIds);
+            const excludedIds = new Set([
+              ...repairIds,
+              ...decisions.filter((decision) => decision.skip).map((decision) => decision.folderId)
+            ]);
+            candidateIds = roundFolderIds.filter((id) => !excludedIds.has(id));
           } catch (error) {
             if (isMailServerUnreachableError(error) || isNetworkFetchError(error)) {
               // Per-folder syncs would hit the same unreachable server; skip
@@ -755,6 +769,12 @@ export function useSyncController({
           await refreshMailboxData();
         }
         setIsSyncing(false);
+        // Loading older mail can take long. It runs after the new mail of all
+        // folders and does not keep the account in the syncing state.
+        for (const missingFolderId of foldersMissingOlderMail) {
+          await syncFolderWithBackground(missingFolderId, true, "repair");
+        }
+        if (foldersMissingOlderMail.length > 0) await refreshFolders();
         return;
       }
 

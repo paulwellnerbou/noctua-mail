@@ -4,6 +4,7 @@ import {
   deleteMessagesWithFilesByIds,
   getAccounts,
   getFolderIdsByMessageIds,
+  getLatestMessageUid,
   listFullyProcessedCalendarInviteMessageIds,
   listMessageFileRefs,
   listFolderMessageUidAndFlagRows,
@@ -22,7 +23,7 @@ import { processCalendarInviteForMessage } from "@/lib/calendarInviteProcessor";
 import { resolveAccountCalendarTimeZone } from "@/lib/accountSettings";
 import { getAttachmentContentBuffer, sanitizeSyncedMessage } from "@/lib/mail/syncMessageSanitizer";
 import { hasMessageFlag, isCalendarAttachment, CALENDAR_INVITE_FLAG } from "@/lib/messageFlags";
-import type { SyncMode } from "@/lib/syncPolicy";
+import { RECENT_SYNC_WINDOW_MS, type SyncMode } from "@/lib/syncPolicy";
 import { deleteMessageFiles } from "@/lib/storage";
 import {
   deleteImapMessage,
@@ -164,6 +165,36 @@ export function partitionMissingRemoteUids(
   };
 }
 
+// Jobs of one account run one after another and have a time limit, so a repair
+// loads many missing mails in parts and lets waiting jobs run in between.
+export const MAX_REPAIR_BACKFILL_UIDS = 500;
+
+/**
+ * Oldest first, because a reply finds its thread through the mails before it.
+ * Only mail newer than everything stored is also taken into the first part.
+ */
+export function planRepairBackfillPart(
+  missingRemoteUids: number[],
+  highestLocalUid: number | null,
+  afterUid?: number,
+  maxUids = MAX_REPAIR_BACKFILL_UIDS
+): { uids: number[]; continueAfterUid?: number } {
+  const { backfillUids, newerMissingUids } = partitionMissingRemoteUids(
+    missingRemoteUids.filter((uid) => afterUid === undefined || uid > afterUid),
+    highestLocalUid
+  );
+  if (backfillUids.length <= maxUids) return { uids: backfillUids };
+  const newest =
+    afterUid === undefined && highestLocalUid !== null
+      ? newerMissingUids.slice(-Math.floor(maxUids / 2))
+      : [];
+  const oldest = backfillUids.slice(0, maxUids - newest.length);
+  return {
+    uids: Array.from(new Set([...oldest, ...newest])),
+    continueAfterUid: oldest[oldest.length - 1]
+  };
+}
+
 export function planTwoPhaseNewBackfill(
   missingRemoteUids: number[],
   highestLocalUid: number | null
@@ -264,6 +295,25 @@ export async function runSyncOperationBatched(
     : undefined;
   const resolvedMailboxPath = mailboxPath ?? "INBOX";
   const syncMode = payload.mode ?? (payload.fullSync ? "full" : "recent");
+
+  // "new" continues after the newest stored message. A folder without any has
+  // no such point, and the mail it already holds on the server is missing too.
+  if (
+    syncMode === "new" &&
+    !payload.backfillUids?.length &&
+    (await getLatestMessageUid(account.id, resolvedMailboxPath)) === null
+  ) {
+    return runSyncOperationBatched(
+      {
+        ...payload,
+        mode: "repair",
+        folderId: payload.folderId ?? `${account.id}:${resolvedMailboxPath}`
+      },
+      clientId,
+      options
+    );
+  }
+
   // Tracker holds the per-sync context and stamps it onto every progress
   // event. See `lib/syncOperation/progress.ts` for the extracted logic.
   const { emit: emitProgress } = createSyncProgressTracker(
@@ -333,8 +383,15 @@ export async function runSyncOperationBatched(
       .map((row) => row.imapUid)
       .filter((uid): uid is number => typeof uid === "number" && Number.isFinite(uid));
     const highestLocalUid = localRowUids.length > 0 ? Math.max(...localRowUids) : null;
-    const { historicalMissingUids, newerMissingUids, backfillUids } =
-      partitionMissingRemoteUids(missingRemoteUids, highestLocalUid);
+    const { historicalMissingUids, newerMissingUids } = partitionMissingRemoteUids(
+      missingRemoteUids,
+      highestLocalUid
+    );
+    const { uids: backfillUids, continueAfterUid } = planRepairBackfillPart(
+      missingRemoteUids,
+      highestLocalUid,
+      payload.backfillAfterUid
+    );
 
     if (staleMessageIds.length > 0) {
       await deleteMessagesWithFilesByIds(account.id, staleMessageIds);
@@ -385,7 +442,8 @@ export async function runSyncOperationBatched(
       return {
         count: staleMessageIds.length + flagUpdates.length + nestedResult.count,
         newMessages: nestedResult.newMessages,
-        highestProcessedUid: nestedResult.highestProcessedUid
+        highestProcessedUid: nestedResult.highestProcessedUid,
+        continueAfterUid
       };
     }
 
@@ -429,7 +487,7 @@ export async function runSyncOperationBatched(
     const searchCriteria =
       syncMode === "full"
         ? "1:*"
-        : { since: new Date(Date.now() - 1000 * 60 * 60 * 24 * 30) };
+        : { since: new Date(Date.now() - RECENT_SYNC_WINDOW_MS) };
 
     const snapshot = await listImapMailboxUidsAndFlags(
       account,
@@ -791,7 +849,10 @@ export async function runSyncOperationBatched(
             icsSource,
             dateValue: message.dateValue,
             imapUid: typeof message.imapUid === "number" ? message.imapUid : undefined,
-            process: shouldProcessInvite,
+            // An older invite may be outdated by an update or cancellation
+            // that the calendar already contains.
+            process:
+              shouldProcessInvite && message.dateValue >= Date.now() - RECENT_SYNC_WINDOW_MS,
             importOrder: calendarInviteImportOrder++
           });
         });

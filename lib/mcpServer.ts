@@ -1026,7 +1026,11 @@ export async function executeMcpHttpRequest(params: {
         result.foldersWithNewMail > 0
           ? `Synced ${result.foldersWithNewMail} folder(s) with new mail (checked ${result.foldersChecked}).${result.timedOut ? " Warning: timed out before all jobs completed." : ""}`
           : `No new mail found (checked ${result.foldersChecked} folder(s)).`;
-      return buildToolResult(summary, result as unknown as Record<string, unknown>);
+      const olderMailNote =
+        result.foldersLoadingOlderMail > 0
+          ? ` Older mail of ${result.foldersLoadingOlderMail} folder(s) is still being loaded in the background.`
+          : "";
+      return buildToolResult(summary + olderMailNote, result as unknown as Record<string, unknown>);
     }
   );
 

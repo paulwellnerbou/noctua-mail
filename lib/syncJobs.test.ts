@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { getSyncJob, startSyncJob } from "./syncJobs";
-import type { SyncPayload } from "./syncOperation";
+import type { SyncOperationResult, SyncPayload } from "./syncOperation";
+import { formatSyncWorkerResultLine } from "./workers/syncProtocol";
 
 type SpawnedWorker = {
   payload: SyncPayload & { clientId?: string };
-  exit: (code?: number) => void;
+  exit: (code?: number, result?: SyncOperationResult) => void;
   exited: boolean;
 };
 
@@ -13,7 +14,7 @@ type SpawnedWorker = {
 // viewed as holding either the real spawn or this stand-in.
 type FakeSubprocess = {
   pid: number;
-  stdout: null;
+  stdout: ReadableStream<Uint8Array>;
   stderr: null;
   exited: Promise<number>;
   kill: () => void;
@@ -43,11 +44,17 @@ const installFakeSpawn = () => {
     const exited = new Promise<number>((resolve) => {
       resolveExit = resolve;
     });
+    const output = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = output.writable.getWriter();
     const worker: SpawnedWorker = {
       payload: JSON.parse(cmd[3]),
-      exit: (code = 0) => {
+      exit: (code = 0, result) => {
         if (worker.exited) return;
         worker.exited = true;
+        if (result) {
+          void writer.write(new TextEncoder().encode(`${formatSyncWorkerResultLine(result)}\n`));
+        }
+        void writer.close();
         resolveExit(code);
       },
       exited: false
@@ -57,7 +64,7 @@ const installFakeSpawn = () => {
       // The liveness probe in startSyncJob signals pid 0 at this process, which
       // always succeeds — a synthetic pid would read as a dead worker.
       pid: process.pid,
-      stdout: null,
+      stdout: output.readable,
       stderr: null,
       exited,
       kill: () => {}
@@ -73,11 +80,11 @@ const flush = async () => {
 };
 
 /** Exit the oldest still-running worker and let the monitor promote the queue. */
-const finishNextWorker = async () => {
+const finishNextWorker = async (result?: SyncOperationResult) => {
   const worker = spawned[nextWorkerToFinish];
   if (!worker) throw new Error("No spawned worker left to finish.");
   nextWorkerToFinish += 1;
-  worker.exit(0);
+  worker.exit(0, result);
   await flush();
 };
 
@@ -159,6 +166,43 @@ describe("sync job queue", () => {
     expect(spawned[1].payload.folderId).toBe(`${accountId}:Sent`);
     expect(getSyncJob(urgent.id)?.status).toBe("running");
     expect(getSyncJob(sweep.id)?.status).toBe("queued");
+  });
+
+  test("lets waiting jobs run between two parts of a repair", async () => {
+    const accountId = nextAccountId("queue-parts");
+    const archiveId = `${accountId}:Archive`;
+    const firstPart = startSyncJob({ accountId, folderId: archiveId, mode: "repair" });
+    startSyncJob({ accountId, folderId: `${accountId}:INBOX`, mode: "new" });
+
+    await finishNextWorker({ count: 500, continueAfterUid: 740 });
+
+    const nextJobId = getSyncJob(firstPart.id)?.result?.nextJobId ?? "";
+    expect(getSyncJob(nextJobId)?.status).toBe("queued");
+    expect(spawned[1].payload.folderId).toBe(`${accountId}:INBOX`);
+
+    await finishNextWorker();
+    expect(spawned[2].payload).toMatchObject({
+      folderId: archiveId,
+      mode: "repair",
+      backfillAfterUid: 740
+    });
+  });
+
+  test("runs the next part of a repair once when nothing else waits", async () => {
+    const accountId = nextAccountId("queue-parts-alone");
+    const archiveId = `${accountId}:Archive`;
+    const firstPart = startSyncJob({ accountId, folderId: archiveId, mode: "repair" });
+
+    await finishNextWorker({ count: 500, continueAfterUid: 740 });
+
+    expect(spawned).toHaveLength(2);
+    expect(spawned[1].payload.backfillAfterUid).toBe(740);
+    const nextJobId = getSyncJob(firstPart.id)?.result?.nextJobId ?? "";
+    expect(getSyncJob(nextJobId)?.status).toBe("running");
+
+    await finishNextWorker({ count: 20 });
+    expect(getSyncJob(nextJobId)?.status).toBe("done");
+    expect(spawned).toHaveLength(2);
   });
 
   test("hands the slot to the queue when the running worker died", () => {
