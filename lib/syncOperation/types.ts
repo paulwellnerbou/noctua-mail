@@ -18,6 +18,8 @@ export type SyncPayload = {
   resumeFromUid?: number;
   /** Explicit IMAP UIDs to fetch directly, used for targeted repair backfills. */
   backfillUids?: number[];
+  /** Repair only: an earlier part has loaded the missing mail up to this UID. */
+  backfillAfterUid?: number;
 };
 
 export type SyncNotificationMessage = {
@@ -34,6 +36,10 @@ export type SyncOperationResult = {
   newMessages?: SyncNotificationMessage[];
   /** Highest IMAP UID successfully written to DB; used for resume on retry. */
   highestProcessedUid?: number;
+  /** Set when a repair left mail for another part, to pass on as `backfillAfterUid`. */
+  continueAfterUid?: number;
+  /** The job that loads the next part. */
+  nextJobId?: string;
 };
 
 export type SyncOperationProgressPhase =

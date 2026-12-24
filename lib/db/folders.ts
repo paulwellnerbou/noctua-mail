@@ -43,7 +43,7 @@ async function getFoldersForAccount(accountId: string) {
     name: row.name,
     parentId: row.parentId ?? undefined,
     accountId: row.accountId,
-    count: totalMap.get(row.id) ?? row.count ?? 0,
+    count: totalMap.get(row.id) ?? 0,
     specialUse: row.specialUse ?? undefined,
     flags: safeParseJson<string[]>(row.flags),
     delimiter: row.delimiter ?? undefined,

@@ -80,6 +80,7 @@ describe("sync new-candidates route", () => {
       mailboxPath: "INBOX",
       uidNext: 42,
       skip: false,
+      mode: "new",
       reason: "has-new-uids"
     };
     planImapNewSyncFolders.mockResolvedValueOnce([decision]);

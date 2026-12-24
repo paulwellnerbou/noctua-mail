@@ -3,9 +3,11 @@ import {
   diffLocalAndRemoteFolderUids,
   diffLocalAndRemoteWithFlags,
   filterMissingRemoteUidsForPendingMoves,
+  planRepairBackfillPart,
   planTwoPhaseNewBackfill,
   partitionMissingRemoteUids,
   resolveOrphanedMessageFileRefs,
+  shouldAutoProcessCalendarInvite,
   shouldAutoProcessCalendarInvitesForSyncMode,
   sortCalendarInviteImportsForProcessing
 } from "./syncOperation";
@@ -125,6 +127,45 @@ describe("diffLocalAndRemoteWithFlags", () => {
   });
 });
 
+describe("planRepairBackfillPart", () => {
+  /** Follows the parts until none is left. */
+  function loadInParts(missing: number[], highestLocalUid: number | null, maxUids: number) {
+    const parts: number[][] = [];
+    let remaining = missing;
+    let afterUid: number | undefined;
+    do {
+      const part = planRepairBackfillPart(remaining, highestLocalUid, afterUid, maxUids);
+      parts.push(part.uids);
+      remaining = remaining.filter((uid) => !part.uids.includes(uid));
+      highestLocalUid = Math.max(highestLocalUid ?? 0, ...part.uids);
+      afterUid = part.continueAfterUid;
+    } while (afterUid !== undefined);
+    return parts;
+  }
+
+  test("loads everything at once when it fits", () => {
+    expect(planRepairBackfillPart([3, 1, 2], null, undefined, 3)).toEqual({ uids: [1, 2, 3] });
+  });
+
+  test("loads an unsynced folder oldest first", () => {
+    expect(loadInParts([1, 2, 3, 4, 5], null, 2)).toEqual([[1, 2], [3, 4], [5]]);
+  });
+
+  test("takes the newest mail into the first part when older mail is missing too", () => {
+    expect(loadInParts([1, 2, 3, 4, 5, 20], 10, 4)).toEqual([
+      [1, 2, 3, 20],
+      [4, 5]
+    ]);
+  });
+
+  test("ends when a mail cannot be loaded", () => {
+    const first = planRepairBackfillPart([1, 2, 3], null, undefined, 2);
+    expect(planRepairBackfillPart([1, 2, 3], null, first.continueAfterUid, 2)).toEqual({
+      uids: [3]
+    });
+  });
+});
+
 describe("filterMissingRemoteUidsForPendingMoves", () => {
   test("excludes pending move source UIDs from sync backfill", () => {
     const filtered = filterMissingRemoteUidsForPendingMoves([10, 11, 12], new Set([11]));
@@ -200,6 +241,20 @@ describe("shouldAutoProcessCalendarInvitesForSyncMode", () => {
     expect(shouldAutoProcessCalendarInvitesForSyncMode("recent")).toBe(true);
     expect(shouldAutoProcessCalendarInvitesForSyncMode("full")).toBe(false);
     expect(shouldAutoProcessCalendarInvitesForSyncMode("repair")).toBe(false);
+  });
+});
+
+describe("shouldAutoProcessCalendarInvite", () => {
+  const now = Date.UTC(2030, 0, 31);
+  const daysAgo = (days: number) => now - days * 24 * 60 * 60 * 1000;
+
+  test("leaves invites in older mail unprocessed", () => {
+    expect(shouldAutoProcessCalendarInvite("new", daysAgo(2), now)).toBe(true);
+    expect(shouldAutoProcessCalendarInvite("new", daysAgo(60), now)).toBe(false);
+  });
+
+  test("leaves recent invites unprocessed in modes without auto-processing", () => {
+    expect(shouldAutoProcessCalendarInvite("full", daysAgo(2), now)).toBe(false);
   });
 });
 

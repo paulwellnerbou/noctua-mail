@@ -82,7 +82,7 @@ describe("determineFolderConsistency", () => {
     });
   });
 
-  test("keeps full sync for unsynced folders", () => {
+  test("repairs unsynced folders", () => {
     const result = determineFolderConsistency({
       remote: {
         count: 5,
@@ -101,8 +101,32 @@ describe("determineFolderConsistency", () => {
 
     expect(result).toEqual({
       needsRepair: true,
-      recommendedMode: "full",
+      recommendedMode: "repair",
       reasons: ["count-mismatch", "unsynced-folder"]
+    });
+  });
+
+  test("finds nothing to repair in a folder whose mail has all left the server", () => {
+    const result = determineFolderConsistency({
+      remote: {
+        count: 0,
+        uidNext: 6,
+        uidValidity: "1",
+        highestModSeq: null
+      },
+      local: {
+        count: 0,
+        highestUid: null,
+        uidValidity: "1",
+        highestModSeq: null,
+        supportsQresync: false
+      }
+    });
+
+    expect(result).toEqual({
+      needsRepair: false,
+      recommendedMode: "none",
+      reasons: []
     });
   });
 
@@ -233,7 +257,7 @@ describe("decideFolderConsistencySync", () => {
         result: {
           needsRepair: true,
           recommendedMode: "full",
-          reasons: ["unsynced-folder"]
+          reasons: ["uid-validity-mismatch"]
         },
         isInitialCheck: true
       })

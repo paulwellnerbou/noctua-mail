@@ -89,6 +89,17 @@ describe("saveFoldersForAccount", () => {
 });
 
 describe("getFolders", () => {
+  test("counts the stored messages instead of trusting the saved count", async () => {
+    const accountId = uniqueAccountId("acc-folders-count");
+    await upsertAccount(buildAccount(accountId));
+    await saveFoldersForAccount(accountId, [
+      { ...buildFolder(accountId, "Emptied"), count: 7 }
+    ]);
+
+    const [folder] = await getFolders(accountId);
+    expect(folder.count).toBe(0);
+  });
+
   test("scopes results to the requested account when an accountId is provided", async () => {
     const accountA = uniqueAccountId("acc-folders-scope-a");
     const accountB = uniqueAccountId("acc-folders-scope-b");
