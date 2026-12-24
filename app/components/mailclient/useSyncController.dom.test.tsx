@@ -51,9 +51,12 @@ type Job = {
 function renderSync(params: {
   folders: Folder[];
   serverFolders?: Folder[];
+  hasNewMail?: string[];
   missesOlderMail?: string[];
+  /** Answers the plan for new mail in place of the server. */
+  planResponse?: Promise<Response>;
 }) {
-  const { folders, serverFolders = folders, missesOlderMail = [] } = params;
+  const { folders, serverFolders = folders, hasNewMail = [], missesOlderMail = [] } = params;
   const jobs: Job[] = [];
   const statuses = new Map<string, Promise<Response>>();
   const errors: string[] = [];
@@ -77,14 +80,15 @@ function renderSync(params: {
     if (jobId) return (await statuses.get(jobId)!).clone();
     const body = JSON.parse(String(init?.body));
     if (url.pathname.endsWith("/sync/new-candidates")) {
+      if (params.planResponse) return params.planResponse;
       const decisions = (body.folderIds as string[]).map(
         (folderId): NewSyncFolderDecision => ({
           folderId,
           mailboxPath: folderId,
           uidNext: 10,
-          skip: true,
+          skip: !hasNewMail.includes(folderId),
           missesOlderMail: missesOlderMail.includes(folderId),
-          reason: "no-new-uids"
+          reason: hasNewMail.includes(folderId) ? "has-new-uids" : "no-new-uids"
         })
       );
       return Response.json({ ok: true, decisions });
@@ -185,6 +189,69 @@ describe("loading older mail", () => {
     });
 
     expect(jobs).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("opening another account during a sync", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it("leaves the syncing state to the sync of the opened account", async () => {
+    const folders = [folder("INBOX"), folder("One")];
+    const { result, jobs, errors, switchAccount, waitForJobs } = renderSync({
+      folders,
+      hasNewMail: folders.map(({ id }) => id)
+    });
+    await act(async () => result.current.syncAccount(undefined, "new"));
+    await waitForJobs(1);
+    switchAccount();
+    await act(async () => result.current.syncAccount(undefined, "new"));
+    await waitForJobs(2);
+
+    await act(async () => {
+      jobs[0].refuse();
+      await settle();
+    });
+
+    expect(jobs).toHaveLength(2);
+    expect(result.current.isSyncing).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  it("stops a full sync and ends its syncing state", async () => {
+    const { result, jobs, errors, switchAccount, waitForJobs } = renderSync({
+      folders: [folder("INBOX"), folder("One")]
+    });
+    await act(async () => result.current.syncAccount(undefined, "full"));
+    await waitForJobs(1);
+    switchAccount();
+
+    await act(async () => {
+      jobs[0].refuse();
+      await settle();
+    });
+
+    expect(jobs).toHaveLength(1);
+    expect(result.current.isSyncing).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  it("does not report that the plan for new mail was refused", async () => {
+    const plan = Promise.withResolvers<Response>();
+    const { result, jobs, errors, switchAccount } = renderSync({
+      folders: [folder("INBOX")],
+      planResponse: plan.promise
+    });
+    await act(async () => result.current.syncAccount(undefined, "new"));
+    switchAccount();
+
+    await act(async () => {
+      plan.resolve(new Response(null, { status: 403 }));
+      await settle();
+    });
+
+    expect(jobs).toEqual([]);
+    expect(result.current.isSyncing).toBe(false);
     expect(errors).toEqual([]);
   });
 });

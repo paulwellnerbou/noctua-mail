@@ -176,6 +176,7 @@ export {
   getMailboxState,
   saveFoldersForAccount,
   saveMailboxState,
+  saveWatchedMailboxState,
   updateMailboxHighestUid
 } from "./db/folders";
 

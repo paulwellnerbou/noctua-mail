@@ -4,9 +4,8 @@ import { NextResponse } from "next/server";
 import {
   deleteMessageByFolderUid,
   getFolders,
-  getLatestMessageUid,
   getMailboxState,
-  saveMailboxState
+  saveWatchedMailboxState
 } from "@/lib/db";
 import { logImapOp } from "@/lib/mail/imapLogger";
 import {
@@ -270,19 +269,12 @@ export async function GET(request: Request, { params }: AccountRouteParams) {
           async () => await client.mailboxOpen(mailbox, mailboxOptions)
         );
         const lastUidNext = mailboxInfo?.uidNext ?? 0;
-        // Don't update highestUid based on server's uidNext - keep existing value
-        // highestUid should only be updated after successfully storing messages.
-        // A missing highestModSeq means that the folder is not fully loaded, and
-        // watching it doesn't change that.
-        await saveMailboxState({
+        await saveWatchedMailboxState({
           accountId,
           folderId: folder.id,
           mailboxPath: mailbox,
           uidValidity: mailboxInfo?.uidValidity ? mailboxInfo.uidValidity.toString() : null,
-          highestModSeq: storedState?.highestModSeq
-            ? (mailboxInfo as any)?.highestModseq?.toString() ?? storedState.highestModSeq
-            : null,
-          highestUid: storedState?.highestUid ?? null,
+          highestModSeq: (mailboxInfo as any)?.highestModseq?.toString() ?? null,
           supportsQresync
         });
         sessions.set(folder.id, {
@@ -348,23 +340,6 @@ export async function GET(request: Request, { params }: AccountRouteParams) {
           }
           const activeWatcher = sessions.get(folder.id);
           if (activeWatcher) activeWatcher.lastUidNext = uidNext;
-          // Only update highestUid if messages were detected
-          // The actual sync job will update it based on stored messages
-          // Don't blindly trust server's uidNext to prevent gaps
-          const currentHighestUid = await getLatestMessageUid(accountId, mailbox);
-          await saveMailboxState({
-            accountId,
-            folderId: folder.id,
-            mailboxPath: mailbox,
-            uidValidity: (mailboxInfo as any)?.uidValidity
-              ? (mailboxInfo as any).uidValidity.toString()
-              : null,
-            highestModSeq: (status as any)?.highestModseq
-              ? (status as any).highestModseq.toString()
-              : null,
-            highestUid: currentHighestUid ?? (storedState?.highestUid ?? null),
-            supportsQresync
-          });
         };
 
         // Event listeners are fire-and-forget; a rejection from fetchNew

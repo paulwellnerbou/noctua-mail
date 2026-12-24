@@ -249,10 +249,10 @@ describe("shouldAutoProcessCalendarInvite", () => {
   const now = Date.UTC(2030, 0, 31);
   const daysAgo = (days: number) => now - days * 24 * 60 * 60 * 1000;
 
-  const decide = (syncMode: SyncMode, isBackfill: boolean, ageInDays: number) =>
+  const decide = (syncMode: SyncMode, isOlderMail: boolean, ageInDays: number) =>
     shouldAutoProcessCalendarInvite({
       syncMode,
-      isBackfill,
+      isOlderMail,
       messageDateMs: daysAgo(ageInDays),
       nowMs: now
     });

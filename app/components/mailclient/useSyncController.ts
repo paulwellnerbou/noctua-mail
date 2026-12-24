@@ -215,6 +215,20 @@ export function useSyncController({
 
   const activeAccountIdRef = useRef(activeAccountId);
   useSyncedRef(activeAccountIdRef, activeAccountId);
+  // The server answers only for the account the session is in. After a switch, a
+  // sync goes on there, but this client can neither follow it nor start more.
+  const isAccountLeft = () => activeAccountIdRef.current !== activeAccountId;
+
+  const accountSyncRunRef = useRef(0);
+  /** Returns how to end the syncing state, which a later run keeps to itself. */
+  const beginAccountSync = () => {
+    accountSyncRunRef.current += 1;
+    const run = accountSyncRunRef.current;
+    setIsSyncing(true);
+    return () => {
+      if (accountSyncRunRef.current === run) setIsSyncing(false);
+    };
+  };
 
   // Stable ref to syncAccount (populated after definition)
   const syncAccountRef = useRef<
@@ -533,6 +547,7 @@ export function useSyncController({
     mode: SyncMode = "recent",
     options?: InternalSyncTriggerOptions
   ): Promise<SyncJobResult | null> => {
+    if (isAccountLeft()) return null;
     const selectionKey = currentKeyRef.current;
     setSyncingFolders((prev) => new Set(prev).add(folderId));
     try {
@@ -569,9 +584,7 @@ export function useSyncController({
       }
       return syncResult;
     } catch (error) {
-      // The server answers only for the account the session is in. After a
-      // switch the sync goes on there, but its status can't be read any more.
-      if (activeAccountIdRef.current !== activeAccountId) return null;
+      if (isAccountLeft()) return null;
       handleSyncLaunchError(error, "Sync failed due to a network error.");
       return null;
     } finally {
@@ -680,7 +693,7 @@ export function useSyncController({
     }
 
     if (accountFolders.length === 0) {
-      setIsSyncing(true);
+      const endAccountSync = beginAccountSync();
       try {
         await runSyncJob({
           accountId: activeAccountId,
@@ -692,8 +705,10 @@ export function useSyncController({
           triggerId: syncOptions.triggerId,
           skipFullSyncConfirm: syncOptions.skipFullSyncConfirm
         });
+        if (isAccountLeft()) return;
         syncOptions.skipFullSyncConfirm = true;
         const accountList = await syncNewlyDetectedFolders(knownFolderIds, syncOptions);
+        if (isAccountLeft()) return;
         const nextInbox = findInboxFolder(accountList, activeAccountId) ?? accountList[0];
         if (nextInbox) {
           setActiveFolderId((prev: string) => prev || nextInbox.id);
@@ -702,15 +717,17 @@ export function useSyncController({
           await refreshMailboxData();
         }
       } catch (error) {
-        handleSyncLaunchError(error, "Sync failed due to a network error.");
+        if (!isAccountLeft()) {
+          handleSyncLaunchError(error, "Sync failed due to a network error.");
+        }
       } finally {
-        setIsSyncing(false);
+        endAccountSync();
       }
       return;
     }
 
-    setIsSyncing(true);
-    void (async () => {
+    const endAccountSync = beginAccountSync();
+    const syncAllFolders = async () => {
       const accountWideMode: "new" | "full" = mode === "new" ? "new" : "full";
       const resolvedInboxFolderId =
         inboxFolder?.id ?? findInboxFolder(accountFolders, activeAccountId)?.id;
@@ -730,7 +747,8 @@ export function useSyncController({
         const runNewSyncRound = async (
           roundFolderIds: string[],
           refreshPerFolder: boolean
-        ): Promise<"synced" | "unreachable"> => {
+        ): Promise<"synced" | "stopped"> => {
+          if (isAccountLeft()) return "stopped";
           if (roundFolderIds.length === 0) return "synced";
           let candidateIds = roundFolderIds;
           try {
@@ -745,12 +763,13 @@ export function useSyncController({
             );
             candidateIds = roundFolderIds.filter((id) => !skippedIds.has(id));
           } catch (error) {
+            if (isAccountLeft()) return "stopped";
             if (isMailServerUnreachableError(error) || isNetworkFetchError(error)) {
               // Per-folder syncs would hit the same unreachable server; skip
               // the round instead of fanning out follow-up failures.
               console.warn("[noctua] New-message sync skipped: mail server unreachable", error);
               notifyMailServerUnreachable();
-              return "unreachable";
+              return "stopped";
             }
             reportError(
               error instanceof Error
@@ -761,34 +780,27 @@ export function useSyncController({
           for (const folderId of candidateIds) {
             await syncFolderWithBackground(folderId, refreshPerFolder, "new");
           }
-          return "synced";
+          return isAccountLeft() ? "stopped" : "synced";
         };
 
-        if ((await runNewSyncRound(priorityFolderIds, true)) === "unreachable") {
-          setIsSyncing(false);
-          return;
-        }
+        if ((await runNewSyncRound(priorityFolderIds, true)) === "stopped") return;
         // Unread badges for INBOX and the priority folders land here, well
         // before the remaining folders have been contacted.
         await refreshFolders();
 
-        if ((await runNewSyncRound(remainingFolderIds, false)) === "unreachable") {
-          setIsSyncing(false);
-          return;
-        }
+        if ((await runNewSyncRound(remainingFolderIds, false)) === "stopped") return;
         const { newlyDetected } = await detectNewFolders(knownFolderIds);
         foldersMissingOlderMail.push(...newlyDetected.map((folder) => folder.id));
         if (currentKeyRef.current === selectionKey && (searchScope !== "folder" || activeFolderId)) {
           await refreshMailboxData();
         }
-        setIsSyncing(false);
+        endAccountSync();
         // Loading older mail can take long. It runs after the new mail of all
         // folders and does not keep the account in the syncing state.
         for (const missingFolderId of foldersMissingOlderMail) {
-          if (activeAccountIdRef.current !== activeAccountId) return;
           await syncFolderWithBackground(missingFolderId, true, "repair");
         }
-        if (foldersMissingOlderMail.length > 0) await refreshFolders();
+        if (foldersMissingOlderMail.length > 0 && !isAccountLeft()) await refreshFolders();
         return;
       }
 
@@ -803,12 +815,13 @@ export function useSyncController({
           syncOptions
         );
       }
+      if (isAccountLeft()) return;
       await syncNewlyDetectedFolders(knownFolderIds, syncOptions);
       if (currentKeyRef.current === selectionKey) {
         await refreshMailboxData();
       }
-      setIsSyncing(false);
-    })();
+    };
+    void syncAllFolders().finally(endAccountSync);
   };
   useSyncedRef(syncAccountRef, syncAccount);
 

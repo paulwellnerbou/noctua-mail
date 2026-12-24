@@ -5,6 +5,7 @@ import type { ImapFlow } from "imapflow";
 import "./testDbHarness";
 import type { Account, Folder } from "./data";
 import {
+  getCalendarEventByUid,
   getFolders,
   getMailboxState,
   listFolderMessageUidAndFlagRows,
@@ -19,11 +20,12 @@ import {
   releasePooledImapClient
 } from "./mail/imap/connectionPool";
 import { MAX_REPAIR_BACKFILL_UIDS, runSyncOperation } from "./syncOperation";
+import type { SyncPayload } from "./syncOperation/types";
 
 const DAY_MS = 1000 * 60 * 60 * 24;
 const OLD_UIDS = [3, 5, 9];
 
-type RemoteMessage = { uid: number; date: Date };
+type RemoteMessage = { uid: number; date: Date; inviteUid?: string };
 
 /** Whether an IMAP UID set such as "3,7:9,12:*" contains the UID. */
 function isInUidSet(uidSet: string, uid: number) {
@@ -36,15 +38,33 @@ function isInUidSet(uidSet: string, uid: number) {
 const messageIdOf = (message: RemoteMessage, accountId: string) =>
   `<${accountId}-${message.uid}@example.test>`;
 
+function buildInvite(uid: string) {
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "METHOD:REQUEST",
+    "BEGIN:VEVENT",
+    `UID:${uid}`,
+    "DTSTAMP:20300101T000000Z",
+    "DTSTART:20400101T100000Z",
+    "DTEND:20400101T110000Z",
+    "SUMMARY:Synthetic event",
+    "END:VEVENT",
+    "END:VCALENDAR"
+  ].join("\r\n");
+}
+
 function buildSource(message: RemoteMessage, accountId: string, recipient: string) {
+  const content = message.inviteUid
+    ? ["Content-Type: text/calendar; name=invite.ics", "", buildInvite(message.inviteUid)]
+    : ["", "Synthetic body"];
   return [
     "From: sender@example.test",
     `To: ${recipient}`,
     `Subject: Synthetic ${message.uid}`,
     `Message-ID: ${messageIdOf(message, accountId)}`,
     `Date: ${message.date.toUTCString()}`,
-    "",
-    "Synthetic body"
+    ...content
   ].join("\r\n");
 }
 
@@ -60,8 +80,8 @@ class FakeMailServer {
     this.poolConnection();
   }
 
-  deliver(uid: number, ageInDays: number) {
-    this.messages.push({ uid, date: new Date(Date.now() - ageInDays * DAY_MS) });
+  deliver(uid: number, ageInDays: number, inviteUid?: string) {
+    this.messages.push({ uid, date: new Date(Date.now() - ageInDays * DAY_MS), inviteUid });
     this.uidNext = Math.max(this.uidNext, uid + 1);
   }
 
@@ -77,6 +97,9 @@ class FakeMailServer {
         flags: new Set(["\\Seen"]),
         internalDate: message.date,
         envelope: { messageId: messageIdOf(message, this.account.id), date: message.date },
+        bodyStructure: message.inviteUid
+          ? { part: "1", type: "text/calendar", parameters: { name: "invite.ics" } }
+          : { part: "1", type: "text/plain" },
         source: query.source
           ? Buffer.from(buildSource(message, this.account.id, this.account.email))
           : undefined
@@ -114,6 +137,10 @@ class FakeMailServer {
         const message = this.messages.find((item) => item.uid === Number(uid));
         return message ? read(message, query) : false;
       },
+      download: async (uid: string) => {
+        const inviteUid = this.messages.find((item) => item.uid === Number(uid))?.inviteUid;
+        return { content: inviteUid ? [Buffer.from(buildInvite(inviteUid))] : [] };
+      },
       // A sync logs out when it is done; the next one finds a connection again.
       logout: async () => this.poolConnection()
     });
@@ -150,8 +177,8 @@ async function setUp() {
   };
   await saveFoldersForAccount(accountId, [folder]);
 
-  const sync = (mode: "new" | "recent" | "repair") =>
-    runSyncOperation({ accountId, folderId: folder.id, mode });
+  const sync = (mode: "new" | "recent" | "repair", nextPart?: Partial<SyncPayload>) =>
+    runSyncOperation({ accountId, folderId: folder.id, mode, ...nextPart });
   const countStored = async () =>
     (await getFolders(accountId)).find((item) => item.id === folder.id)?.count;
   /** What "Sync" in the app and the `check_new_mail` tool do. */
@@ -263,7 +290,48 @@ describe("new mail", () => {
   });
 });
 
+describe("old invites in a repair", () => {
+  test("reach the calendar only if they are new in the folder", async () => {
+    const { accountId, server, sync } = await setUp();
+    server.deliver(3, 60, "known-event@example.test");
+    server.deliver(12, 2);
+    await sync("recent");
+    server.deliver(13, 60, "new-event@example.test");
+
+    await sync("repair");
+
+    expect(await getCalendarEventByUid(accountId, "new-event@example.test")).not.toBeNull();
+    expect(await getCalendarEventByUid(accountId, "known-event@example.test")).toBeNull();
+  });
+
+  test("stay out of the calendar in a folder that was never synced", async () => {
+    const { accountId, server, sync } = await setUp();
+    server.deliver(3, 60, "known-event@example.test");
+
+    await sync("repair");
+
+    expect(await getCalendarEventByUid(accountId, "known-event@example.test")).toBeNull();
+  });
+});
+
 describe("a repair in several parts", () => {
+  test("still knows in a later part which mail is new", async () => {
+    const { accountId, server, sync } = await setUp();
+    const half = MAX_REPAIR_BACKFILL_UIDS / 2;
+    const known = half + 1;
+    for (let uid = 1; uid < known; uid += 1) server.deliver(uid, 400);
+    server.deliver(known, 2);
+    await sync("recent");
+    server.deliver(known + 1, 60, "new-event@example.test");
+    for (let uid = known + 2; uid <= known + 1 + half; uid += 1) server.deliver(uid, 60);
+
+    const { continueAfterUid, newMailAfterUid } = await sync("repair");
+    expect(await getCalendarEventByUid(accountId, "new-event@example.test")).toBeNull();
+    await sync("repair", { backfillAfterUid: continueAfterUid, newMailAfterUid });
+
+    expect(await getCalendarEventByUid(accountId, "new-event@example.test")).not.toBeNull();
+  });
+
   test("marks the folder as complete only after the last part", async () => {
     const { accountId, folder, server, sync, countStored, checkForMail } = await setUp();
     const total = MAX_REPAIR_BACKFILL_UIDS + 1;

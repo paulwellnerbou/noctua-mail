@@ -135,6 +135,35 @@ export async function saveMailboxState(state: MailboxState) {
 }
 
 /**
+ * Records what opening a mailbox to watch it reveals. A sync in another process
+ * may write the same row meanwhile, so what only a sync can know stays as
+ * stored: `highestUid`, and that a missing `highestModSeq` marks the folder as
+ * not fully loaded.
+ */
+export async function saveWatchedMailboxState(state: Omit<MailboxState, "highestUid">) {
+  return withDbWriteRetry("saveWatchedMailboxState", async () => {
+    const db = await getAccountDb(state.accountId);
+    db.prepare(
+      `INSERT INTO mailbox_state
+       (folderId, accountId, mailboxPath, uidValidity, highestModSeq, highestUid, supportsQresync)
+       VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?6)
+       ON CONFLICT(folderId) DO UPDATE SET
+         mailboxPath = ?3,
+         uidValidity = ?4,
+         highestModSeq = CASE WHEN highestModSeq IS NULL THEN NULL ELSE COALESCE(?5, highestModSeq) END,
+         supportsQresync = ?6`
+    ).run(
+      state.folderId,
+      state.accountId,
+      state.mailboxPath,
+      state.uidValidity ?? null,
+      state.highestModSeq ?? null,
+      state.supportsQresync == null ? null : state.supportsQresync ? 1 : 0
+    );
+  });
+}
+
+/**
  * Lightweight update of just the highestUid column in mailbox_state.
  * Used to persist sync progress after each batch so a killed worker can resume.
  * Only updates if the row already exists and the new UID is higher than the stored one.
