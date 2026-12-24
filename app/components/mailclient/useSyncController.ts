@@ -686,9 +686,12 @@ export function useSyncController({
           skipFullSyncConfirm: false
         });
       } catch (error) {
-        handleSyncLaunchError(error, "Sync failed due to a network error.");
+        if (!isAccountLeft()) {
+          handleSyncLaunchError(error, "Sync failed due to a network error.");
+        }
         return;
       }
+      if (isAccountLeft()) return;
       syncOptions.skipFullSyncConfirm = true;
     }
 

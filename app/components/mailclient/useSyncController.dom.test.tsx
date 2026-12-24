@@ -55,6 +55,7 @@ function renderSync(params: {
   missesOlderMail?: string[];
   /** Answers the plan for new mail in place of the server. */
   planResponse?: Promise<Response>;
+  confirmFullSyncStart?: UseSyncControllerParams["confirmFullSyncStart"];
 }) {
   const { folders, serverFolders = folders, hasNewMail = [], missesOlderMail = [] } = params;
   const jobs: Job[] = [];
@@ -109,6 +110,7 @@ function renderSync(params: {
     ({ activeAccountId }) =>
       useSyncController({
         ...otherParams,
+        confirmFullSyncStart: params.confirmFullSyncStart ?? otherParams.confirmFullSyncStart,
         activeAccountId,
         activeFolderId: folders[0].id,
         accountFolders: folders,
@@ -235,6 +237,33 @@ describe("opening another account during a sync", () => {
     expect(result.current.isSyncing).toBe(false);
     expect(errors).toEqual([]);
   });
+
+  it.each(["confirmed", "failed"])(
+    "leaves the opened account alone when the full sync is %s after the switch",
+    async (outcome) => {
+      const inbox = folder("INBOX");
+      const confirmation = Promise.withResolvers<boolean>();
+      const { result, jobs, errors, switchAccount, waitForJobs } = renderSync({
+        folders: [inbox],
+        hasNewMail: [inbox.id],
+        confirmFullSyncStart: () => confirmation.promise
+      });
+      act(() => void result.current.syncAccount(undefined, "full"));
+      switchAccount();
+      await act(async () => result.current.syncAccount(undefined, "new"));
+      await waitForJobs(1);
+
+      await act(async () => {
+        if (outcome === "confirmed") confirmation.resolve(true);
+        else confirmation.reject(new Error("Synthetic failure"));
+        await settle();
+      });
+
+      expect(jobs).toHaveLength(1);
+      expect(result.current.isSyncing).toBe(true);
+      expect(errors).toEqual([]);
+    }
+  );
 
   it("does not report that the plan for new mail was refused", async () => {
     const plan = Promise.withResolvers<Response>();
