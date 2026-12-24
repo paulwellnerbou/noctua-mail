@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  isOlderMail,
   diffLocalAndRemoteFolderUids,
   diffLocalAndRemoteWithFlags,
   filterMissingRemoteUidsForPendingMoves,
@@ -242,6 +243,21 @@ describe("shouldAutoProcessCalendarInvitesForSyncMode", () => {
     expect(shouldAutoProcessCalendarInvitesForSyncMode("recent")).toBe(true);
     expect(shouldAutoProcessCalendarInvitesForSyncMode("full")).toBe(false);
     expect(shouldAutoProcessCalendarInvitesForSyncMode("repair")).toBe(false);
+  });
+});
+
+describe("isOlderMail", () => {
+  test("tells missing mail from new mail that a repair loads along with it", () => {
+    const payload = { backfillUids: [3, 12, 13], newMailAfterUid: 12 };
+    expect([3, 12, 13].map((uid) => isOlderMail(payload, uid))).toEqual([true, true, false]);
+  });
+
+  test("covers all mail of a folder that was never synced", () => {
+    expect(isOlderMail({ backfillUids: [3, 13] }, 13)).toBe(true);
+  });
+
+  test("covers no mail outside of a backfill", () => {
+    expect(isOlderMail({ newMailAfterUid: 12 }, 3)).toBe(false);
   });
 });
 

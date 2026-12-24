@@ -243,6 +243,19 @@ export function shouldAutoProcessCalendarInvite(params: {
   );
 }
 
+/** Whether a sync loads this mail because it was missing, not because it is new. */
+export function isOlderMail(
+  payload: Pick<SyncPayload, "backfillUids" | "newMailAfterUid">,
+  uid: number | null | undefined
+) {
+  return (
+    Boolean(payload.backfillUids?.length) &&
+    (payload.newMailAfterUid === undefined ||
+      typeof uid !== "number" ||
+      uid <= payload.newMailAfterUid)
+  );
+}
+
 async function getKnownUids(accountId: string, folderId: string, mailboxPath: string) {
   const [latestUid, mailboxState] = await Promise.all([
     getLatestMessageUid(accountId, mailboxPath),
@@ -332,11 +345,6 @@ export async function runSyncOperationBatched(
   const syncMode = payload.mode ?? (payload.fullSync ? "full" : "recent");
 
   const isBackfill = Boolean(payload.backfillUids?.length);
-  const isOlderMail = (uid: number | null | undefined) =>
-    isBackfill &&
-    (payload.newMailAfterUid === undefined ||
-      typeof uid !== "number" ||
-      uid <= payload.newMailAfterUid);
 
   // "new" continues after the highest known UID. A folder that was never synced
   // has none, and the mail it already holds on the server is missing too. An
@@ -899,7 +907,7 @@ export async function runSyncOperationBatched(
             imapUid: typeof message.imapUid === "number" ? message.imapUid : undefined,
             process: shouldAutoProcessCalendarInvite({
               syncMode,
-              isOlderMail: isOlderMail(message.imapUid),
+              isOlderMail: isOlderMail(payload, message.imapUid),
               messageDateMs: message.dateValue
             }),
             importOrder: calendarInviteImportOrder++
