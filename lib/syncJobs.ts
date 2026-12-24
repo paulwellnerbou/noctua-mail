@@ -604,6 +604,12 @@ function insertQueuedEntry(
   queue.splice(index, 0, entry);
 }
 
+/** How many more jobs of the account can wait without being coalesced. */
+export function countFreeSyncQueueSlots(accountId: string) {
+  const queue = accountStates.get(accountId)?.queue ?? [];
+  return Math.max(0, MAX_QUEUED_SYNC_JOBS - queue.filter(({ jobId }) => jobs.has(jobId)).length);
+}
+
 export function startSyncJob(payload: SyncPayload, clientId?: string) {
   const normalizedPayload = normalizeSyncPayload(payload);
   const accountId = normalizedPayload.accountId;
