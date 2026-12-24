@@ -7,6 +7,7 @@ import {
   planTwoPhaseNewBackfill,
   partitionMissingRemoteUids,
   resolveOrphanedMessageFileRefs,
+  shouldAutoProcessCalendarInvite,
   shouldAutoProcessCalendarInvitesForSyncMode,
   sortCalendarInviteImportsForProcessing
 } from "./syncOperation";
@@ -240,6 +241,20 @@ describe("shouldAutoProcessCalendarInvitesForSyncMode", () => {
     expect(shouldAutoProcessCalendarInvitesForSyncMode("recent")).toBe(true);
     expect(shouldAutoProcessCalendarInvitesForSyncMode("full")).toBe(false);
     expect(shouldAutoProcessCalendarInvitesForSyncMode("repair")).toBe(false);
+  });
+});
+
+describe("shouldAutoProcessCalendarInvite", () => {
+  const now = Date.UTC(2030, 0, 31);
+  const daysAgo = (days: number) => now - days * 24 * 60 * 60 * 1000;
+
+  test("leaves invites in older mail unprocessed", () => {
+    expect(shouldAutoProcessCalendarInvite("new", daysAgo(2), now)).toBe(true);
+    expect(shouldAutoProcessCalendarInvite("new", daysAgo(60), now)).toBe(false);
+  });
+
+  test("leaves recent invites unprocessed in modes without auto-processing", () => {
+    expect(shouldAutoProcessCalendarInvite("full", daysAgo(2), now)).toBe(false);
   });
 });
 

@@ -5,7 +5,6 @@ import type { ImapFlow } from "imapflow";
 import "./testDbHarness";
 import type { Account, Folder } from "./data";
 import {
-  getCalendarEventByUid,
   getFolders,
   listFolderMessageUidAndFlagRows,
   saveFoldersForAccount,
@@ -23,37 +22,7 @@ import { runSyncOperation } from "./syncOperation";
 const DAY_MS = 1000 * 60 * 60 * 24;
 const OLD_UIDS = [3, 5, 9];
 
-type RemoteMessage = { uid: number; date: Date; inviteUid?: string };
-
-function buildInvite(inviteUid: string) {
-  return [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "METHOD:REQUEST",
-    "BEGIN:VEVENT",
-    `UID:${inviteUid}`,
-    "DTSTAMP:20300101T000000Z",
-    "DTSTART:20300105T100000Z",
-    "DTEND:20300105T110000Z",
-    "SUMMARY:Synthetic meeting",
-    "ORGANIZER:mailto:sender@example.test",
-    "END:VEVENT",
-    "END:VCALENDAR"
-  ].join("\r\n");
-}
-
-const INVITE_BODY_STRUCTURE = {
-  type: "multipart/mixed",
-  childNodes: [
-    { part: "1", type: "text/plain" },
-    {
-      part: "2",
-      type: "text/calendar",
-      disposition: "attachment",
-      dispositionParameters: { filename: "invite.ics" }
-    }
-  ]
-};
+type RemoteMessage = { uid: number; date: Date };
 
 /** Whether an IMAP UID set such as "3,7:9,12:*" contains the UID. */
 function isInUidSet(uidSet: string, uid: number) {
@@ -64,29 +33,14 @@ function isInUidSet(uidSet: string, uid: number) {
 }
 
 function buildSource(message: RemoteMessage, accountId: string, recipient: string) {
-  const headers = [
+  return [
     "From: sender@example.test",
     `To: ${recipient}`,
     `Subject: Synthetic ${message.uid}`,
     `Message-ID: <${accountId}-${message.uid}@example.test>`,
-    `Date: ${message.date.toUTCString()}`
-  ];
-  if (!message.inviteUid) return [...headers, "", "Synthetic body"].join("\r\n");
-  return [
-    ...headers,
-    "MIME-Version: 1.0",
-    'Content-Type: multipart/mixed; boundary="part"',
+    `Date: ${message.date.toUTCString()}`,
     "",
-    "--part",
-    "Content-Type: text/plain",
-    "",
-    "Synthetic body",
-    "--part",
-    'Content-Type: text/calendar; method=REQUEST; name="invite.ics"',
-    'Content-Disposition: attachment; filename="invite.ics"',
-    "",
-    buildInvite(message.inviteUid),
-    "--part--"
+    "Synthetic body"
   ].join("\r\n");
 }
 
@@ -101,8 +55,8 @@ class FakeMailServer {
     this.poolConnection();
   }
 
-  deliver(uid: number, ageInDays: number, inviteUid?: string) {
-    this.messages.push({ uid, date: new Date(Date.now() - ageInDays * DAY_MS), inviteUid });
+  deliver(uid: number, ageInDays: number) {
+    this.messages.push({ uid, date: new Date(Date.now() - ageInDays * DAY_MS) });
     this.uidNext = Math.max(this.uidNext, uid + 1);
   }
 
@@ -117,7 +71,6 @@ class FakeMailServer {
         uid: message.uid,
         flags: new Set(["\\Seen"]),
         internalDate: message.date,
-        bodyStructure: message.inviteUid ? INVITE_BODY_STRUCTURE : undefined,
         source: query.source
           ? Buffer.from(buildSource(message, this.account.id, this.account.email))
           : undefined
@@ -153,10 +106,6 @@ class FakeMailServer {
       fetchOne: async (uid: string, query: { source?: boolean }) => {
         const message = this.messages.find((item) => item.uid === Number(uid));
         return message ? read(message, query) : false;
-      },
-      download: async (uid: string) => {
-        const inviteUid = this.messages.find((item) => item.uid === Number(uid))?.inviteUid;
-        return inviteUid ? { content: [Buffer.from(buildInvite(inviteUid))] } : {};
       },
       // A sync logs out when it is done; the next one finds a connection again.
       logout: async () => this.poolConnection()
@@ -269,19 +218,6 @@ describe("folders that held mail before their first sync", () => {
     await checkForMail();
 
     expect(await countStored()).toBe(OLD_UIDS.length);
-  });
-});
-
-describe("calendar invites in older mail", () => {
-  test("only recent invites reach the calendar", async () => {
-    const { accountId, server, checkForMail } = await setUp();
-    server.deliver(3, 60, "outdated");
-    server.deliver(12, 2, "current");
-
-    await checkForMail();
-
-    expect(await getCalendarEventByUid(accountId, "outdated")).toBeNull();
-    expect(await getCalendarEventByUid(accountId, "current")).not.toBeNull();
   });
 });
 

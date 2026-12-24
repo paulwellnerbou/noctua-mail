@@ -225,6 +225,21 @@ export function shouldAutoProcessCalendarInvitesForSyncMode(syncMode: SyncMode) 
   return syncMode === "new" || syncMode === "recent";
 }
 
+/**
+ * An older invite may be outdated by an update or cancellation that the
+ * calendar already contains.
+ */
+export function shouldAutoProcessCalendarInvite(
+  syncMode: SyncMode,
+  messageDateMs: number,
+  nowMs = Date.now()
+) {
+  return (
+    shouldAutoProcessCalendarInvitesForSyncMode(syncMode) &&
+    messageDateMs >= nowMs - RECENT_SYNC_WINDOW_MS
+  );
+}
+
 export function sortCalendarInviteImportsForProcessing(invites: CalendarInviteImport[]) {
   return invites.slice().sort((left, right) => {
     const leftDate = Number.isFinite(left.dateValue) ? left.dateValue : Number.MAX_SAFE_INTEGER;
@@ -837,7 +852,6 @@ export async function runSyncOperationBatched(
       const strippedIds = new Set(messagesToUpsert.map((item) => item.id));
       const syncedMessages = normalizedMessages.filter((message) => strippedIds.has(message.id));
 
-      const shouldProcessInvite = shouldAutoProcessCalendarInvitesForSyncMode(syncMode);
       syncedMessages.forEach((message) => {
         (message.attachments ?? []).forEach((attachment) => {
           if (!isCalendarAttachment(attachment)) return;
@@ -849,10 +863,7 @@ export async function runSyncOperationBatched(
             icsSource,
             dateValue: message.dateValue,
             imapUid: typeof message.imapUid === "number" ? message.imapUid : undefined,
-            // An older invite may be outdated by an update or cancellation
-            // that the calendar already contains.
-            process:
-              shouldProcessInvite && message.dateValue >= Date.now() - RECENT_SYNC_WINDOW_MS,
+            process: shouldAutoProcessCalendarInvite(syncMode, message.dateValue),
             importOrder: calendarInviteImportOrder++
           });
         });
