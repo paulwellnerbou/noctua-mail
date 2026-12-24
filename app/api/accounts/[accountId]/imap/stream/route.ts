@@ -271,15 +271,17 @@ export async function GET(request: Request, { params }: AccountRouteParams) {
         );
         const lastUidNext = mailboxInfo?.uidNext ?? 0;
         // Don't update highestUid based on server's uidNext - keep existing value
-        // highestUid should only be updated after successfully storing messages
+        // highestUid should only be updated after successfully storing messages.
+        // A missing highestModSeq means that the folder is not fully loaded, and
+        // watching it doesn't change that.
         await saveMailboxState({
           accountId,
           folderId: folder.id,
           mailboxPath: mailbox,
           uidValidity: mailboxInfo?.uidValidity ? mailboxInfo.uidValidity.toString() : null,
-          highestModSeq: (mailboxInfo as any)?.highestModseq
-            ? (mailboxInfo as any).highestModseq.toString()
-            : storedState?.highestModSeq ?? null,
+          highestModSeq: storedState?.highestModSeq
+            ? (mailboxInfo as any)?.highestModseq?.toString() ?? storedState.highestModSeq
+            : null,
           highestUid: storedState?.highestUid ?? null,
           supportsQresync
         });

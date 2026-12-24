@@ -9,7 +9,8 @@ import {
   resolveOrphanedMessageFileRefs,
   shouldAutoProcessCalendarInvite,
   shouldAutoProcessCalendarInvitesForSyncMode,
-  sortCalendarInviteImportsForProcessing
+  sortCalendarInviteImportsForProcessing,
+  type SyncMode
 } from "./syncOperation";
 
 describe("resolveOrphanedMessageFileRefs", () => {
@@ -248,13 +249,25 @@ describe("shouldAutoProcessCalendarInvite", () => {
   const now = Date.UTC(2030, 0, 31);
   const daysAgo = (days: number) => now - days * 24 * 60 * 60 * 1000;
 
-  test("leaves invites in older mail unprocessed", () => {
-    expect(shouldAutoProcessCalendarInvite("new", daysAgo(2), now)).toBe(true);
-    expect(shouldAutoProcessCalendarInvite("new", daysAgo(60), now)).toBe(false);
+  const decide = (syncMode: SyncMode, isBackfill: boolean, ageInDays: number) =>
+    shouldAutoProcessCalendarInvite({
+      syncMode,
+      isBackfill,
+      messageDateMs: daysAgo(ageInDays),
+      nowMs: now
+    });
+
+  test("leaves old invites unprocessed while older mail is loaded", () => {
+    expect(decide("new", true, 2)).toBe(true);
+    expect(decide("new", true, 60)).toBe(false);
+  });
+
+  test("processes an old invite that is new in the folder", () => {
+    expect(decide("new", false, 60)).toBe(true);
   });
 
   test("leaves recent invites unprocessed in modes without auto-processing", () => {
-    expect(shouldAutoProcessCalendarInvite("full", daysAgo(2), now)).toBe(false);
+    expect(decide("full", false, 2)).toBe(false);
   });
 });
 

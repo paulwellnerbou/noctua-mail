@@ -71,11 +71,11 @@ export type NewSyncFolderDecision = {
   folderId: string;
   mailboxPath: string;
   uidNext: number | null;
+  /** There is no new mail to load. */
   skip: boolean;
-  /** How to sync the folder when it is not skipped. */
-  mode: "new" | "repair";
+  /** Mail the folder already held is not stored; a "repair" sync loads it. */
+  missesOlderMail: boolean;
   reason:
-    | "missing-older-mail"
     | "no-new-uids"
     | "has-new-uids"
     | "missing-uid-next"
@@ -629,6 +629,7 @@ function logNewSyncDecision(params: {
   folder: string;
   uidNext: number | null;
   skip: boolean;
+  missesOlderMail?: boolean;
   reason: NewSyncFolderDecision["reason"];
   startUid?: number | null;
   highestKnownUid?: number | null;
@@ -644,6 +645,7 @@ function logNewSyncDecision(params: {
     folder: params.folder,
     uidNext: params.uidNext,
     skip: params.skip,
+    missesOlderMail: params.missesOlderMail,
     reason: params.reason,
     startUid: params.startUid ?? null,
     highestKnownUid: params.highestKnownUid ?? null,
@@ -793,7 +795,7 @@ export async function planImapNewSyncFolders(
             mailboxPath,
             uidNext: null,
             skip: false,
-            mode: "new",
+            missesOlderMail: false,
             reason: "missing-uid-next"
           };
         } else {
@@ -801,12 +803,14 @@ export async function planImapNewSyncFolders(
           // The watermark says nothing about gaps below it. Older mail is
           // missing if the server holds more messages than are stored here
           // and could have arrived above the watermark.
-          const maxNewCount = latestUid === null ? 0 : Math.max(0, uidNext - startUid);
+          const neverSynced = highestKnownUid === null;
+          const maxNewCount = neverSynced ? 0 : Math.max(0, uidNext - startUid);
           const missesOlderMail =
             remoteCount !== null &&
             remoteCount > (localCountByFolderId.get(folderId) ?? 0) + maxNewCount &&
             !(await hasPendingMovesForFolder(account.id, folderId));
-          const skip = !missesOlderMail && (remoteCount === 0 || uidNext <= startUid);
+          const skip =
+            remoteCount === 0 || uidNext <= startUid || (neverSynced && missesOlderMail);
           // Don't update highestUid during planning - only after actual sync
           // This prevents gaps when sync fails or is interrupted
           decision = {
@@ -814,8 +818,8 @@ export async function planImapNewSyncFolders(
             mailboxPath,
             uidNext,
             skip,
-            mode: missesOlderMail ? "repair" : "new",
-            reason: missesOlderMail ? "missing-older-mail" : skip ? "no-new-uids" : "has-new-uids"
+            missesOlderMail,
+            reason: skip ? "no-new-uids" : "has-new-uids"
           };
         }
         logNewSyncDecision({
@@ -823,6 +827,7 @@ export async function planImapNewSyncFolders(
           folder: mailboxPath,
           uidNext: decision.uidNext,
           skip: decision.skip,
+          missesOlderMail: decision.missesOlderMail,
           reason: decision.reason,
           startUid: highestKnownUid === null ? 1 : highestKnownUid + 1,
           highestKnownUid,
@@ -840,7 +845,7 @@ export async function planImapNewSyncFolders(
           mailboxPath,
           uidNext: null,
           skip: false,
-          mode: "new",
+          missesOlderMail: false,
           reason: "status-error"
         };
         logNewSyncDecision({

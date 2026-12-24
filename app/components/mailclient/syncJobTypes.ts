@@ -22,10 +22,11 @@ export type NewSyncFolderDecision = {
   folderId: string;
   mailboxPath: string;
   uidNext: number | null;
+  /** There is no new mail to load. */
   skip: boolean;
-  mode: "new" | "repair";
+  /** Mail the folder already held is not stored; a "repair" sync loads it. */
+  missesOlderMail: boolean;
   reason:
-    | "missing-older-mail"
     | "no-new-uids"
     | "has-new-uids"
     | "missing-uid-next"

@@ -5,6 +5,7 @@ import {
   getAccounts,
   getFolderIdsByMessageIds,
   getLatestMessageUid,
+  getMailboxState,
   listFullyProcessedCalendarInviteMessageIds,
   listMessageFileRefs,
   listFolderMessageUidAndFlagRows,
@@ -226,17 +227,19 @@ export function shouldAutoProcessCalendarInvitesForSyncMode(syncMode: SyncMode) 
 }
 
 /**
- * An older invite may be outdated by an update or cancellation that the
- * calendar already contains.
+ * While mail is loaded that the folder already held, an older invite may be
+ * outdated by an update or cancellation that the calendar already contains.
  */
-export function shouldAutoProcessCalendarInvite(
-  syncMode: SyncMode,
-  messageDateMs: number,
-  nowMs = Date.now()
-) {
+export function shouldAutoProcessCalendarInvite(params: {
+  syncMode: SyncMode;
+  isBackfill: boolean;
+  messageDateMs: number;
+  nowMs?: number;
+}) {
+  const { syncMode, isBackfill, messageDateMs, nowMs = Date.now() } = params;
   return (
     shouldAutoProcessCalendarInvitesForSyncMode(syncMode) &&
-    messageDateMs >= nowMs - RECENT_SYNC_WINDOW_MS
+    (!isBackfill || messageDateMs >= nowMs - RECENT_SYNC_WINDOW_MS)
   );
 }
 
@@ -311,22 +314,20 @@ export async function runSyncOperationBatched(
   const resolvedMailboxPath = mailboxPath ?? "INBOX";
   const syncMode = payload.mode ?? (payload.fullSync ? "full" : "recent");
 
-  // "new" continues after the newest stored message. A folder without any has
-  // no such point, and the mail it already holds on the server is missing too.
-  if (
-    syncMode === "new" &&
-    !payload.backfillUids?.length &&
-    (await getLatestMessageUid(account.id, resolvedMailboxPath)) === null
-  ) {
-    return runSyncOperationBatched(
-      {
-        ...payload,
-        mode: "repair",
-        folderId: payload.folderId ?? `${account.id}:${resolvedMailboxPath}`
-      },
-      clientId,
-      options
-    );
+  const isBackfill = Boolean(payload.backfillUids?.length);
+
+  // "new" continues after the highest known UID. A folder that was never synced
+  // has none, and the mail it already holds on the server is missing too. An
+  // emptied folder still has one, so its next mail is new.
+  if (syncMode === "new" && !isBackfill) {
+    const folderId = payload.folderId ?? `${account.id}:${resolvedMailboxPath}`;
+    const [latestUid, mailboxState] = await Promise.all([
+      getLatestMessageUid(account.id, resolvedMailboxPath),
+      getMailboxState(account.id, folderId)
+    ]);
+    if (latestUid === null && (mailboxState?.highestUid ?? null) === null) {
+      return runSyncOperationBatched({ ...payload, mode: "repair", folderId }, clientId, options);
+    }
   }
 
   // Tracker holds the per-sync context and stamps it onto every progress
@@ -429,13 +430,16 @@ export async function runSyncOperationBatched(
       });
     }
 
+    // The folder check trusts a matching highestModSeq over a differing message
+    // count, so it is only stored once nothing is missing. The highest UID is
+    // stored after every part: the rest is older mail, not new mail.
     const persistRepairMailboxState = async () => {
       await saveMailboxState({
         accountId: account.id,
         folderId: payload.folderId!,
         mailboxPath,
         uidValidity: remoteSnapshot.uidValidity,
-        highestModSeq: remoteSnapshot.highestModSeq,
+        highestModSeq: continueAfterUid === undefined ? remoteSnapshot.highestModSeq : null,
         highestUid: remoteSnapshot.highestUid,
         supportsQresync: remoteSnapshot.supportsQresync
       });
@@ -863,7 +867,11 @@ export async function runSyncOperationBatched(
             icsSource,
             dateValue: message.dateValue,
             imapUid: typeof message.imapUid === "number" ? message.imapUid : undefined,
-            process: shouldAutoProcessCalendarInvite(syncMode, message.dateValue),
+            process: shouldAutoProcessCalendarInvite({
+              syncMode,
+              isBackfill,
+              messageDateMs: message.dateValue
+            }),
             importOrder: calendarInviteImportOrder++
           });
         });

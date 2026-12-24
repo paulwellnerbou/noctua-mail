@@ -213,6 +213,9 @@ export function useSyncController({
   const lastDeleteReconcileAtRef = useRef<Record<string, number>>({});
   const lastConsistencyFingerprintByFolderRef = useRef<Record<string, string>>({});
 
+  const activeAccountIdRef = useRef(activeAccountId);
+  useSyncedRef(activeAccountIdRef, activeAccountId);
+
   // Stable ref to syncAccount (populated after definition)
   const syncAccountRef = useRef<
     (
@@ -552,13 +555,23 @@ export function useSyncController({
       });
       await refreshAfterSync();
       let { nextJobId } = syncResult;
-      while (nextJobId) {
-        const partResult = await waitForSyncJob(activeAccountId, nextJobId, "repair");
-        await refreshAfterSync();
-        nextJobId = partResult.nextJobId;
+      if (nextJobId) {
+        // A refresh takes the list back to its first page, so the parts that
+        // load older mail share one.
+        try {
+          while (nextJobId) {
+            const partResult = await waitForSyncJob(activeAccountId, nextJobId, "repair");
+            nextJobId = partResult.nextJobId;
+          }
+        } finally {
+          await refreshAfterSync();
+        }
       }
       return syncResult;
     } catch (error) {
+      // The server answers only for the account the session is in. After a
+      // switch the sync goes on there, but its status can't be read any more.
+      if (activeAccountIdRef.current !== activeAccountId) return null;
       handleSyncLaunchError(error, "Sync failed due to a network error.");
       return null;
     } finally {
@@ -592,16 +605,20 @@ export function useSyncController({
     []
   );
 
-  const syncNewlyDetectedFolders = async (
-    knownFolderIds: Set<string>,
-    mode: "new" | "full",
-    options?: InternalSyncTriggerOptions
-  ) => {
+  const detectNewFolders = async (knownFolderIds: Set<string>) => {
     const nextFolders = await refreshFolders();
     const accountList = (nextFolders ?? accountFolders).filter(
       (folder) => folder.accountId === activeAccountId
     );
     const newlyDetected = accountList.filter((folder) => !knownFolderIds.has(folder.id));
+    return { accountList, newlyDetected };
+  };
+
+  const syncNewlyDetectedFolders = async (
+    knownFolderIds: Set<string>,
+    options?: InternalSyncTriggerOptions
+  ) => {
+    const { accountList, newlyDetected } = await detectNewFolders(knownFolderIds);
     if (newlyDetected.length === 0) {
       return accountList;
     }
@@ -609,12 +626,7 @@ export function useSyncController({
       // Intentionally use "recent" even when the parent sync is "full":
       // running a full sync on every newly discovered folder would be very
       // expensive. A recent-window sync covers the common case adequately.
-      await syncFolderWithBackground(
-        folder.id,
-        false,
-        mode === "new" ? "new" : "recent",
-        options
-      );
+      await syncFolderWithBackground(folder.id, false, "recent", options);
     }
     const refreshed = await refreshFolders();
     return (refreshed ?? accountList).filter((folder) => folder.accountId === activeAccountId);
@@ -644,7 +656,7 @@ export function useSyncController({
         syncOptions
       );
       if (folderMode === "full") {
-        await syncNewlyDetectedFolders(knownFolderIds, "full", syncOptions);
+        await syncNewlyDetectedFolders(knownFolderIds, syncOptions);
       }
       return;
     }
@@ -681,7 +693,7 @@ export function useSyncController({
           skipFullSyncConfirm: syncOptions.skipFullSyncConfirm
         });
         syncOptions.skipFullSyncConfirm = true;
-        const accountList = await syncNewlyDetectedFolders(knownFolderIds, "full", syncOptions);
+        const accountList = await syncNewlyDetectedFolders(knownFolderIds, syncOptions);
         const nextInbox = findInboxFolder(accountList, activeAccountId) ?? accountList[0];
         if (nextInbox) {
           setActiveFolderId((prev: string) => prev || nextInbox.id);
@@ -723,15 +735,15 @@ export function useSyncController({
           let candidateIds = roundFolderIds;
           try {
             const decisions = await planNewSyncCandidates(roundFolderIds);
-            const repairIds = decisions
-              .filter((decision) => !decision.skip && decision.mode === "repair")
-              .map((decision) => decision.folderId);
-            foldersMissingOlderMail.push(...repairIds);
-            const excludedIds = new Set([
-              ...repairIds,
-              ...decisions.filter((decision) => decision.skip).map((decision) => decision.folderId)
-            ]);
-            candidateIds = roundFolderIds.filter((id) => !excludedIds.has(id));
+            foldersMissingOlderMail.push(
+              ...decisions
+                .filter((decision) => decision.missesOlderMail)
+                .map((decision) => decision.folderId)
+            );
+            const skippedIds = new Set(
+              decisions.filter((decision) => decision.skip).map((decision) => decision.folderId)
+            );
+            candidateIds = roundFolderIds.filter((id) => !skippedIds.has(id));
           } catch (error) {
             if (isMailServerUnreachableError(error) || isNetworkFetchError(error)) {
               // Per-folder syncs would hit the same unreachable server; skip
@@ -764,7 +776,8 @@ export function useSyncController({
           setIsSyncing(false);
           return;
         }
-        await syncNewlyDetectedFolders(knownFolderIds, "new");
+        const { newlyDetected } = await detectNewFolders(knownFolderIds);
+        foldersMissingOlderMail.push(...newlyDetected.map((folder) => folder.id));
         if (currentKeyRef.current === selectionKey && (searchScope !== "folder" || activeFolderId)) {
           await refreshMailboxData();
         }
@@ -772,6 +785,7 @@ export function useSyncController({
         // Loading older mail can take long. It runs after the new mail of all
         // folders and does not keep the account in the syncing state.
         for (const missingFolderId of foldersMissingOlderMail) {
+          if (activeAccountIdRef.current !== activeAccountId) return;
           await syncFolderWithBackground(missingFolderId, true, "repair");
         }
         if (foldersMissingOlderMail.length > 0) await refreshFolders();
@@ -789,7 +803,7 @@ export function useSyncController({
           syncOptions
         );
       }
-      await syncNewlyDetectedFolders(knownFolderIds, accountWideMode, syncOptions);
+      await syncNewlyDetectedFolders(knownFolderIds, syncOptions);
       if (currentKeyRef.current === selectionKey) {
         await refreshMailboxData();
       }

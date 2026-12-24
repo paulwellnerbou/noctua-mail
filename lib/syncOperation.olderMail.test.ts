@@ -6,6 +6,7 @@ import "./testDbHarness";
 import type { Account, Folder } from "./data";
 import {
   getFolders,
+  getMailboxState,
   listFolderMessageUidAndFlagRows,
   saveFoldersForAccount,
   saveMailboxState,
@@ -17,7 +18,7 @@ import {
   __resetImapConnectionPoolForTests,
   releasePooledImapClient
 } from "./mail/imap/connectionPool";
-import { runSyncOperation } from "./syncOperation";
+import { MAX_REPAIR_BACKFILL_UIDS, runSyncOperation } from "./syncOperation";
 
 const DAY_MS = 1000 * 60 * 60 * 24;
 const OLD_UIDS = [3, 5, 9];
@@ -32,12 +33,15 @@ function isInUidSet(uidSet: string, uid: number) {
   });
 }
 
+const messageIdOf = (message: RemoteMessage, accountId: string) =>
+  `<${accountId}-${message.uid}@example.test>`;
+
 function buildSource(message: RemoteMessage, accountId: string, recipient: string) {
   return [
     "From: sender@example.test",
     `To: ${recipient}`,
     `Subject: Synthetic ${message.uid}`,
-    `Message-ID: <${accountId}-${message.uid}@example.test>`,
+    `Message-ID: ${messageIdOf(message, accountId)}`,
     `Date: ${message.date.toUTCString()}`,
     "",
     "Synthetic body"
@@ -48,6 +52,7 @@ function buildSource(message: RemoteMessage, accountId: string, recipient: strin
 class FakeMailServer {
   readonly path = "Archive";
   readonly downloadedUids: number[] = [];
+  readonly highestModSeq = "700";
   uidNext = 1;
   private messages: RemoteMessage[] = [];
 
@@ -71,6 +76,7 @@ class FakeMailServer {
         uid: message.uid,
         flags: new Set(["\\Seen"]),
         internalDate: message.date,
+        envelope: { messageId: messageIdOf(message, this.account.id), date: message.date },
         source: query.source
           ? Buffer.from(buildSource(message, this.account.id, this.account.email))
           : undefined
@@ -81,7 +87,8 @@ class FakeMailServer {
       path: this.path,
       exists: this.messages.length,
       uidNext: this.uidNext,
-      uidValidity: BigInt(1)
+      uidValidity: BigInt(1),
+      highestModseq: BigInt(this.highestModSeq)
     });
     const client = Object.assign(new EventEmitter(), {
       usable: true,
@@ -150,8 +157,9 @@ async function setUp() {
   /** What "Sync" in the app and the `check_new_mail` tool do. */
   const checkForMail = async () => {
     const [decision] = await planImapNewSyncFolders(account, [folder.id]);
-    if (!decision.skip) await sync(decision.mode);
-    return decision;
+    const newMail = decision.skip ? undefined : (await sync("new")).newMessages;
+    if (decision.missesOlderMail) await sync("repair");
+    return { ...decision, newUids: (newMail ?? []).map(({ uid }) => uid) };
   };
   return { accountId, folder, server, sync, countStored, checkForMail };
 }
@@ -221,6 +229,65 @@ describe("folders that held mail before their first sync", () => {
   });
 });
 
+describe("new mail", () => {
+  test("in a folder that was emptied is reported as new", async () => {
+    const { accountId, folder, server, sync, checkForMail, countStored } = await setUp();
+    OLD_UIDS.forEach((uid) => server.deliver(uid, 400));
+    await sync("repair");
+    server.expungeAll();
+    await sync("repair");
+    expect(await listFolderMessageUidAndFlagRows(accountId, folder.id)).toEqual([]);
+
+    server.deliver(12, 0);
+
+    expect(await checkForMail()).toMatchObject({ newUids: [12], missesOlderMail: false });
+    expect(await countStored()).toBe(1);
+  });
+
+  test("in a folder that also misses older mail is reported as new", async () => {
+    const { server, sync, checkForMail, countStored } = await setUp();
+    OLD_UIDS.forEach((uid) => server.deliver(uid, 400));
+    server.deliver(12, 2);
+    await sync("recent");
+    server.deliver(13, 0);
+
+    expect(await checkForMail()).toMatchObject({ newUids: [13], missesOlderMail: true });
+    expect(await countStored()).toBe(OLD_UIDS.length + 2);
+  });
+
+  test("does not include what a never synced folder already holds", async () => {
+    const { server, checkForMail } = await setUp();
+    OLD_UIDS.forEach((uid) => server.deliver(uid, 400));
+
+    expect(await checkForMail()).toMatchObject({ newUids: [], missesOlderMail: true });
+  });
+});
+
+describe("a repair in several parts", () => {
+  test("marks the folder as complete only after the last part", async () => {
+    const { accountId, folder, server, sync, countStored, checkForMail } = await setUp();
+    const total = MAX_REPAIR_BACKFILL_UIDS + 1;
+    for (let uid = 1; uid <= total; uid += 1) server.deliver(uid, 400);
+
+    const { continueAfterUid } = await sync("repair");
+
+    expect(continueAfterUid).toBe(MAX_REPAIR_BACKFILL_UIDS);
+    expect(await getMailboxState(accountId, folder.id)).toMatchObject({
+      highestModSeq: null,
+      highestUid: total
+    });
+
+    // The next part is lost, as after a server restart.
+    expect(await checkForMail()).toMatchObject({ newUids: [], missesOlderMail: true });
+
+    expect(await countStored()).toBe(total);
+    expect(await getMailboxState(accountId, folder.id)).toMatchObject({
+      highestModSeq: server.highestModSeq,
+      highestUid: total
+    });
+  });
+});
+
 describe("folders that are complete", () => {
   test("are skipped, and only new mail is downloaded", async () => {
     const { server, sync, checkForMail, countStored } = await setUp();
@@ -231,7 +298,7 @@ describe("folders that are complete", () => {
     expect(await checkForMail()).toMatchObject({ skip: true, reason: "no-new-uids" });
 
     server.deliver(12, 0);
-    expect(await checkForMail()).toMatchObject({ skip: false, mode: "new" });
+    expect(await checkForMail()).toMatchObject({ newUids: [12], missesOlderMail: false });
     expect(server.downloadedUids).toEqual([12]);
     expect(await countStored()).toBe(OLD_UIDS.length + 1);
   });

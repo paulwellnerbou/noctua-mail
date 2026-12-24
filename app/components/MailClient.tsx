@@ -129,7 +129,6 @@ import {
   buildAccountComposeRecipientsPath,
   buildAccountDraftSendPath,
   buildAccountDraftDiscardPath,
-  buildAccountFoldersPath,
   buildAccountMessageTopicsPath,
   buildAccountAttachmentPath,
   buildAccountMessageTopicSuggestionsPath,
@@ -180,6 +179,7 @@ import { registerRecentLocalDraftSave } from "./mailclient/recentLocalDraftSaves
 import { useTopics } from "./mailclient/useTopics";
 import { useRecipientAliases } from "./mailclient/useRecipientAliases";
 import { useAccountController } from "./mailclient/useAccountController";
+import { useRefreshFolders } from "./mailclient/useRefreshFolders";
 import ThreadJsonModal from "./mailclient/message/ThreadJsonModal";
 import {
   needsThreadContentLoad,
@@ -541,26 +541,13 @@ export default function MailClient({
   });
   useDesktopDownloadNotices(pushNotice, { reportError });
 
-  const refreshFolders = useCallback(async (accountIdOverride?: string): Promise<Folder[] | null> => {
-    const targetAccountId = accountIdOverride?.trim() || activeAccountId;
-    if (!targetAccountId) {
-      setFolders([]);
-      return [];
-    }
-    try {
-      const foldersRes = await apiFetch(buildAccountFoldersPath(targetAccountId));
-      if (foldersRes.ok) {
-        const nextFolders = (await foldersRes.json()) as Folder[];
-        setFolders(nextFolders);
-        return nextFolders;
-      } else {
-        reportError(await readErrorMessage(foldersRes));
-      }
-    } catch {
-      reportError("Failed to refresh folders.");
-    }
-    return null;
-  }, [activeAccountId, apiFetch, reportError, readErrorMessage, setFolders]);
+  const refreshFolders = useRefreshFolders({
+    activeAccountId,
+    apiFetch,
+    readErrorMessage,
+    reportError,
+    setFolders
+  });
 
   const [groupBy, setGroupBy] = useState<
     "none" | "date" | "week" | "sender" | "domain" | "year" | "folder" | "event"
