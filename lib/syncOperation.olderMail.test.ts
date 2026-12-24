@@ -57,9 +57,7 @@ class FakeMailServer {
   uidNext = 1;
   private messages: RemoteMessage[] = [];
 
-  constructor(private readonly account: Account) {
-    this.poolConnection();
-  }
+  constructor(private readonly account: Account) {}
 
   deliver(uid: number, ageInDays: number) {
     this.messages.push({ uid, date: new Date(Date.now() - ageInDays * DAY_MS) });
@@ -70,7 +68,9 @@ class FakeMailServer {
     this.messages = [];
   }
 
-  private poolConnection() {
+  /** Every sync closes its connection, so each one needs this before it. */
+  poolConnection() {
+    __resetImapConnectionPoolForTests();
     const read = (message: RemoteMessage, query: { source?: boolean }) => {
       if (query.source) this.downloadedUids.push(message.uid);
       return {
@@ -115,8 +115,7 @@ class FakeMailServer {
         const message = this.messages.find((item) => item.uid === Number(uid));
         return message ? read(message, query) : false;
       },
-      // A sync logs out when it is done; the next one finds a connection again.
-      logout: async () => this.poolConnection()
+      logout: async () => {}
     });
     releasePooledImapClient(this.account, client as unknown as ImapFlow, {
       accountId: this.account.id
@@ -151,12 +150,15 @@ async function setUp() {
   };
   await saveFoldersForAccount(accountId, [folder]);
 
-  const sync = (mode: "new" | "recent" | "repair", nextPart?: Partial<SyncPayload>) =>
-    runSyncOperation({ accountId, folderId: folder.id, mode, ...nextPart });
+  const sync = (mode: "new" | "recent" | "repair", nextPart?: Partial<SyncPayload>) => {
+    server.poolConnection();
+    return runSyncOperation({ accountId, folderId: folder.id, mode, ...nextPart });
+  };
   const countStored = async () =>
     (await getFolders(accountId)).find((item) => item.id === folder.id)?.count;
   /** What "Sync" in the app and the `check_new_mail` tool do. */
   const checkForMail = async () => {
+    server.poolConnection();
     const [decision] = await planImapNewSyncFolders(account, [folder.id]);
     const newMail = decision.skip ? undefined : (await sync("new")).newMessages;
     if (decision.missesOlderMail) await sync("repair");
