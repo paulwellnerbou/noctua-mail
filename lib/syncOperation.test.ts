@@ -11,7 +11,8 @@ import {
   shouldAutoProcessCalendarInvite,
   shouldAutoProcessCalendarInvitesForSyncMode,
   sortCalendarInviteImportsForProcessing,
-  type SyncMode
+  type SyncMode,
+  type SyncPayload
 } from "./syncOperation";
 
 describe("resolveOrphanedMessageFileRefs", () => {
@@ -248,16 +249,13 @@ describe("shouldAutoProcessCalendarInvitesForSyncMode", () => {
 
 describe("isOlderMail", () => {
   test("tells missing mail from new mail that a repair loads along with it", () => {
-    const payload = { backfillUids: [3, 12, 13], newMailAfterUid: 12 };
+    const payload = { olderMailUpToUid: 12 };
     expect([3, 12, 13].map((uid) => isOlderMail(payload, uid))).toEqual([true, true, false]);
   });
 
-  test("covers all mail of a folder that was never synced", () => {
-    expect(isOlderMail({ backfillUids: [3, 13] }, 13)).toBe(true);
-  });
-
-  test("covers no mail outside of a backfill", () => {
-    expect(isOlderMail({ newMailAfterUid: 12 }, 3)).toBe(false);
+  test("covers no mail that the server announced as new", () => {
+    const announced: SyncPayload = { accountId: "acc", mode: "new", backfillUids: [13] };
+    expect(isOlderMail(announced, 13)).toBe(false);
   });
 });
 

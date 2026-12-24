@@ -245,15 +245,10 @@ export function shouldAutoProcessCalendarInvite(params: {
 
 /** Whether a sync loads this mail because it was missing, not because it is new. */
 export function isOlderMail(
-  payload: Pick<SyncPayload, "backfillUids" | "newMailAfterUid">,
+  { olderMailUpToUid }: Pick<SyncPayload, "olderMailUpToUid">,
   uid: number | null | undefined
 ) {
-  return (
-    Boolean(payload.backfillUids?.length) &&
-    (payload.newMailAfterUid === undefined ||
-      typeof uid !== "number" ||
-      uid <= payload.newMailAfterUid)
-  );
+  return olderMailUpToUid !== undefined && (typeof uid !== "number" || uid <= olderMailUpToUid);
 }
 
 async function getKnownUids(accountId: string, folderId: string, mailboxPath: string) {
@@ -264,11 +259,15 @@ async function getKnownUids(accountId: string, folderId: string, mailboxPath: st
   const highestUid = Math.max(latestUid ?? 0, mailboxState?.highestUid ?? 0);
   return {
     neverSynced: latestUid === null && (mailboxState?.highestUid ?? null) === null,
-    /** The highest known UID, unless the server has numbered the mailbox anew. */
-    newMailAfterUid: (uidValidity: string | null) => {
+    /**
+     * The highest known UID. In a folder that was never synced or that the
+     * server has numbered anew, all mail it holds is older mail.
+     */
+    olderMailUpToUid: (remote: { uidValidity: string | null; highestUid: number | null }) => {
       const stored = mailboxState?.uidValidity ?? null;
-      const isRenumbered = stored !== null && uidValidity !== null && stored !== uidValidity;
-      return highestUid > 0 && !isRenumbered ? highestUid : undefined;
+      const isRenumbered =
+        stored !== null && remote.uidValidity !== null && stored !== remote.uidValidity;
+      return highestUid > 0 && !isRenumbered ? highestUid : (remote.highestUid ?? undefined);
     }
   };
 }
@@ -438,10 +437,10 @@ export async function runSyncOperationBatched(
 
     // The first part stores the highest UID on the server as known, so later
     // parts rely on what was known before it.
-    const newMailAfterUid =
+    const olderMailUpToUid =
       payload.backfillAfterUid === undefined
-        ? knownUids.newMailAfterUid(remoteSnapshot.uidValidity)
-        : payload.newMailAfterUid;
+        ? knownUids.olderMailUpToUid(remoteSnapshot)
+        : payload.olderMailUpToUid;
 
     if (staleMessageIds.length > 0) {
       await deleteMessagesWithFilesByIds(account.id, staleMessageIds);
@@ -487,7 +486,7 @@ export async function runSyncOperationBatched(
           fullSync: false,
           resumeFromUid: undefined,
           backfillUids,
-          newMailAfterUid
+          olderMailUpToUid
         },
         clientId,
         options
@@ -498,7 +497,7 @@ export async function runSyncOperationBatched(
         newMessages: nestedResult.newMessages,
         highestProcessedUid: nestedResult.highestProcessedUid,
         continueAfterUid,
-        newMailAfterUid
+        olderMailUpToUid
       };
     }
 
@@ -670,7 +669,7 @@ export async function runSyncOperationBatched(
         fullSync: false,
         resumeFromUid: undefined,
         backfillUids: requiresExplicitBackfill ? backfillUids : undefined,
-        newMailAfterUid: knownUids.newMailAfterUid(snapshot.uidValidity)
+        olderMailUpToUid: knownUids.olderMailUpToUid(snapshot)
       },
       clientId,
       options

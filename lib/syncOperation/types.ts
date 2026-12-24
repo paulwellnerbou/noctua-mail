@@ -18,11 +18,8 @@ export type SyncPayload = {
   resumeFromUid?: number;
   /** Explicit IMAP UIDs to fetch directly, used for targeted repair backfills. */
   backfillUids?: number[];
-  /**
-   * With `backfillUids`: mail above this UID is new in the folder. Unset when
-   * all of it is older mail, as in a folder that was never synced.
-   */
-  newMailAfterUid?: number;
+  /** Mail up to this UID was missing in the folder; without it, all mail is new. */
+  olderMailUpToUid?: number;
   /** Repair only: an earlier part has loaded the missing mail up to this UID. */
   backfillAfterUid?: number;
 };
@@ -43,8 +40,8 @@ export type SyncOperationResult = {
   highestProcessedUid?: number;
   /** Set when a repair left mail for another part, to pass on as `backfillAfterUid`. */
   continueAfterUid?: number;
-  /** Repair only: what the next part takes as `newMailAfterUid`. */
-  newMailAfterUid?: number;
+  /** Repair only: what the next part takes as `olderMailUpToUid`. */
+  olderMailUpToUid?: number;
   /** The job that loads the next part. */
   nextJobId?: string;
 };

@@ -266,27 +266,27 @@ describe("new mail", () => {
   });
 });
 
-describe("new mail that a repair loads along with older mail", () => {
-  test("starts after the highest UID known before", async () => {
+describe("older mail in a repair", () => {
+  test("ends at the highest UID known before", async () => {
     const { server, sync } = await setUp();
     server.deliver(3, 60);
     server.deliver(12, 2);
     await sync("recent");
     server.deliver(13, 60);
 
-    expect((await sync("repair")).newMailAfterUid).toBe(12);
+    expect((await sync("repair")).olderMailUpToUid).toBe(12);
   });
 
-  test("does not exist in a folder that was never synced", async () => {
+  test("is all that a never synced folder holds", async () => {
     const { server, sync } = await setUp();
     OLD_UIDS.forEach((uid) => server.deliver(uid, 60));
 
-    expect((await sync("repair")).newMailAfterUid).toBeUndefined();
+    expect((await sync("repair")).olderMailUpToUid).toBe(Math.max(...OLD_UIDS));
   });
 });
 
 describe("a repair in several parts", () => {
-  test("still knows in a later part which mail is new", async () => {
+  test("still knows in a later part which mail is older", async () => {
     const { server, sync } = await setUp();
     const half = MAX_REPAIR_BACKFILL_UIDS / 2;
     const known = half + 1;
@@ -295,13 +295,13 @@ describe("a repair in several parts", () => {
     await sync("recent");
     for (let uid = known + 1; uid <= known + 1 + half; uid += 1) server.deliver(uid, 60);
 
-    const { continueAfterUid, newMailAfterUid } = await sync("repair");
-    expect(newMailAfterUid).toBe(known);
+    const { continueAfterUid, olderMailUpToUid } = await sync("repair");
+    expect(olderMailUpToUid).toBe(known);
     server.downloadedUids.length = 0;
-    const lastPart = await sync("repair", { backfillAfterUid: continueAfterUid, newMailAfterUid });
+    const lastPart = await sync("repair", { backfillAfterUid: continueAfterUid, olderMailUpToUid });
 
     expect(server.downloadedUids).toEqual([known + 1]);
-    expect(lastPart.newMailAfterUid).toBe(known);
+    expect(lastPart.olderMailUpToUid).toBe(known);
   });
 
   test("marks the folder as complete only after the last part", async () => {

@@ -88,7 +88,7 @@ describe("sync job queue", () => {
     const firstPart = startSyncJob({ accountId, folderId: archiveId, mode: "repair" });
     startSyncJob({ accountId, folderId: `${accountId}:INBOX`, mode: "new" });
 
-    await workers.finishNext({ count: 500, continueAfterUid: 740, newMailAfterUid: 900 });
+    await workers.finishNext({ count: 500, continueAfterUid: 740, olderMailUpToUid: 900 });
 
     const nextJobId = getSyncJob(firstPart.id)?.result?.nextJobId ?? "";
     expect(getSyncJob(nextJobId)?.status).toBe("queued");
@@ -99,7 +99,7 @@ describe("sync job queue", () => {
       folderId: archiveId,
       mode: "repair",
       backfillAfterUid: 740,
-      newMailAfterUid: 900
+      olderMailUpToUid: 900
     });
   });
 
