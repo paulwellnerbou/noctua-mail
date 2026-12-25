@@ -660,13 +660,12 @@ async function persistMailboxHighestUid(params: {
   folderId: string;
   mailboxPath: string;
   highestUid: number | null;
-  uidValidity?: unknown;
+  uidValidity: string | null;
 }) {
   const storedState = await getMailboxState(params.account.id, params.folderId);
-  const nextUidValidity =
-    params.uidValidity === undefined || params.uidValidity === null
-      ? storedState?.uidValidity ?? null
-      : String(params.uidValidity);
+  // Loading only new mail leaves the other mail under its old UIDs, so a changed
+  // uidValidity stays visible until a sync of the whole folder stores it.
+  const nextUidValidity = storedState?.uidValidity ?? params.uidValidity;
   await saveMailboxState({
     accountId: params.account.id,
     folderId: params.folderId,
@@ -1005,6 +1004,7 @@ async function resolveNewModeRange(params: {
 export type ImapSyncBatch = {
   messages: Message[];
   folders: Folder[];
+  uidValidity: string | null;
   isLastBatch: boolean;
   batchNumber: number;
   totalProcessed: number;
@@ -1062,6 +1062,10 @@ export async function* syncImapAccountBatched(
       : undefined;
   const mailboxUidNext = toFiniteNumber((mailbox as { uidNext?: unknown })?.uidNext);
   const mailboxUidValidity = (mailbox as { uidValidity?: unknown })?.uidValidity;
+  const uidValidity =
+    mailboxUidValidity === undefined || mailboxUidValidity === null
+      ? null
+      : String(mailboxUidValidity);
 
   // Validate and fix any existing UID mismatches before syncing
   const folderId = buildFolderId(account.id, mailboxToOpen);
@@ -1086,6 +1090,7 @@ export async function* syncImapAccountBatched(
     const batch: ImapSyncBatch = {
       messages: currentBatch,
       folders,
+      uidValidity,
       isLastBatch: isLast,
       batchNumber: ++batchNumber,
       totalProcessed: totalProcessed,
@@ -1098,6 +1103,7 @@ export async function* syncImapAccountBatched(
   const progressBatch = () => ({
     messages: [] as Message[],
     folders,
+    uidValidity,
     isLastBatch: false,
     batchNumber,
     totalProcessed,
@@ -1142,10 +1148,7 @@ export async function* syncImapAccountBatched(
         highestKnownUid: newRange.highestKnownUid,
         latestUid: newRange.latestUid,
         mailboxStateHighestUid: newRange.mailboxStateHighestUid,
-        uidValidity:
-          mailboxUidValidity === undefined || mailboxUidValidity === null
-            ? null
-            : String(mailboxUidValidity)
+        uidValidity
       });
       if (typeof newRange.uidNext === "number") {
         estimatedTotal = Math.max(0, newRange.uidNext - newRange.startUid);
@@ -1260,7 +1263,7 @@ export async function* syncImapAccountBatched(
         folderId: buildFolderId(account.id, mailboxToOpen),
         mailboxPath: mailboxToOpen,
         highestUid,
-        uidValidity: mailboxUidValidity
+        uidValidity
       });
     }
 

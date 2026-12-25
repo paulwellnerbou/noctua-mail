@@ -257,18 +257,22 @@ async function getKnownUids(accountId: string, folderId: string, mailboxPath: st
     getMailboxState(accountId, folderId)
   ]);
   const highestUid = Math.max(latestUid ?? 0, mailboxState?.highestUid ?? 0);
+  const storedUidValidity = mailboxState?.uidValidity ?? null;
+  const isRenumbered = (uidValidity: string | null) =>
+    storedUidValidity !== null && uidValidity !== null && storedUidValidity !== uidValidity;
   return {
+    holdsNoMail: latestUid === null,
     neverSynced: latestUid === null && (mailboxState?.highestUid ?? null) === null,
+    /** Whether the server has numbered the mail anew since the folder was loaded. */
+    isRenumbered,
     /**
      * The highest known UID. In a folder that was never synced or that the
      * server has numbered anew, all mail it holds is older mail.
      */
-    olderMailUpToUid: (remote: { uidValidity: string | null; highestUid: number | null }) => {
-      const stored = mailboxState?.uidValidity ?? null;
-      const isRenumbered =
-        stored !== null && remote.uidValidity !== null && stored !== remote.uidValidity;
-      return highestUid > 0 && !isRenumbered ? highestUid : (remote.highestUid ?? undefined);
-    }
+    olderMailUpToUid: (remote: { uidValidity: string | null; highestUid: number | null }) =>
+      highestUid > 0 && !isRenumbered(remote.uidValidity)
+        ? highestUid
+        : (remote.highestUid ?? undefined)
   };
 }
 
@@ -345,14 +349,20 @@ export async function runSyncOperationBatched(
 
   const isBackfill = Boolean(payload.backfillUids?.length);
 
-  // "new" continues after the highest known UID. A folder that was never synced
-  // has none, and the mail it already holds on the server is missing too. An
-  // emptied folder still has one, so its next mail is new.
-  if (syncMode === "new" && !isBackfill) {
-    const folderId = payload.folderId ?? `${account.id}:${resolvedMailboxPath}`;
-    if ((await getKnownUids(account.id, folderId, resolvedMailboxPath)).neverSynced) {
-      return runSyncOperationBatched({ ...payload, mode: "repair", folderId }, clientId, options);
-    }
+  // "new" continues after the highest known UID. In a folder without any mail
+  // that may skip some: it was never synced, or its first sync was cut off. A
+  // repair loads all of it and still tells an emptied folder's next mail as new.
+  const newModeFolderId = payload.folderId ?? `${account.id}:${resolvedMailboxPath}`;
+  const newModeKnownUids =
+    syncMode === "new" && !isBackfill
+      ? await getKnownUids(account.id, newModeFolderId, resolvedMailboxPath)
+      : null;
+  if (newModeKnownUids?.holdsNoMail) {
+    return runSyncOperationBatched(
+      { ...payload, mode: "repair", folderId: newModeFolderId },
+      clientId,
+      options
+    );
   }
 
   // Tracker holds the per-sync context and stamps it onto every progress
@@ -466,19 +476,22 @@ export async function runSyncOperationBatched(
     // The folder check trusts a matching highestModSeq over a differing message
     // count, so it is only stored once nothing is missing. The highest UID is
     // stored after every part: the rest is older mail, not new mail.
-    const persistRepairMailboxState = async () => {
+    const persistRepairMailboxState = async (isComplete = continueAfterUid === undefined) => {
       await saveMailboxState({
         accountId: account.id,
         folderId: payload.folderId!,
         mailboxPath,
         uidValidity: remoteSnapshot.uidValidity,
-        highestModSeq: continueAfterUid === undefined ? remoteSnapshot.highestModSeq : null,
+        highestModSeq: isComplete ? remoteSnapshot.highestModSeq : null,
         highestUid: remoteSnapshot.highestUid,
         supportsQresync: remoteSnapshot.supportsQresync
       });
     };
 
     if (backfillUids.length > 0) {
+      // Each stored batch raises the highest known UID. If this part is cut
+      // off, the mail above it must not pass for new.
+      if (knownUids.neverSynced) await persistRepairMailboxState(false);
       const nestedResult = await runSyncOperationBatched(
         {
           ...payload,
@@ -752,6 +765,9 @@ export async function runSyncOperationBatched(
 
     if (batchMessages.length === 0) continue;
 
+    // The highest known UID then says nothing about which mail is new.
+    const isRenumbered = newModeKnownUids?.isRenumbered(batch.uidValidity) ?? false;
+
     // Collect reference IDs from this batch — only query DB for refs not already resolved
     const batchRefs = collectThreadReferenceIds(batchMessages);
     const unresolvedRefs = batchRefs.filter(
@@ -906,7 +922,7 @@ export async function runSyncOperationBatched(
             imapUid: typeof message.imapUid === "number" ? message.imapUid : undefined,
             process: shouldAutoProcessCalendarInvite({
               syncMode,
-              isOlderMail: isOlderMail(payload, message.imapUid),
+              isOlderMail: isRenumbered || isOlderMail(payload, message.imapUid),
               messageDateMs: message.dateValue
             }),
             importOrder: calendarInviteImportOrder++
@@ -921,6 +937,7 @@ export async function runSyncOperationBatched(
       if (syncMode === "new") {
         messagesToUpsert.forEach((message) => {
           if (typeof message.imapUid !== "number") return;
+          if (isOlderMail(payload, message.imapUid)) return;
           newNotificationMessages.push({
             folderId: message.folderId,
             uid: message.imapUid,

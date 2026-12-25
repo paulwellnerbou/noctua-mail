@@ -10,6 +10,7 @@ import {
   listFolderMessageUidAndFlagRows,
   saveFoldersForAccount,
   saveMailboxState,
+  saveWatchedMailboxState,
   stageMessageMoves,
   upsertAccount
 } from "./db";
@@ -55,6 +56,9 @@ class FakeMailServer {
   readonly downloadedUids: number[] = [];
   readonly highestModSeq = "700";
   uidNext = 1;
+  uidValidity = BigInt(1);
+  /** The connection breaks when a sync downloads more than this. */
+  downloadLimit = Infinity;
   private messages: RemoteMessage[] = [];
 
   constructor(private readonly account: Account) {}
@@ -68,11 +72,24 @@ class FakeMailServer {
     this.messages = [];
   }
 
+  /** What a rebuilt mailbox does: the same kind of mail under other UIDs. */
+  renumber(uids: number[], ageInDays: number) {
+    this.expungeAll();
+    this.uidNext = 1;
+    this.uidValidity += BigInt(1);
+    uids.forEach((uid) => this.deliver(uid, ageInDays));
+  }
+
   /** Every sync closes its connection, so each one needs this before it. */
   poolConnection() {
     __resetImapConnectionPoolForTests();
     const read = (message: RemoteMessage, query: { source?: boolean }) => {
-      if (query.source) this.downloadedUids.push(message.uid);
+      if (query.source) {
+        if (this.downloadedUids.length >= this.downloadLimit) {
+          throw new Error("Synthetic connection loss");
+        }
+        this.downloadedUids.push(message.uid);
+      }
       return {
         uid: message.uid,
         flags: new Set(["\\Seen"]),
@@ -88,7 +105,7 @@ class FakeMailServer {
       path: this.path,
       exists: this.messages.length,
       uidNext: this.uidNext,
-      uidValidity: BigInt(1),
+      uidValidity: this.uidValidity,
       highestModseq: BigInt(this.highestModSeq)
     });
     const client = Object.assign(new EventEmitter(), {
@@ -99,7 +116,7 @@ class FakeMailServer {
         path: this.path,
         messages: this.messages.length,
         uidNext: this.uidNext,
-        uidValidity: BigInt(1)
+        uidValidity: this.uidValidity
       }),
       mailboxOpen: async () => (client.mailbox = openMailbox()),
       async *fetch(range: string | { since?: Date }, query: { source?: boolean }) {
@@ -164,7 +181,17 @@ async function setUp() {
     if (decision.missesOlderMail) await sync("repair");
     return { ...decision, newUids: (newMail ?? []).map(({ uid }) => uid) };
   };
-  return { accountId, folder, server, sync, countStored, checkForMail };
+  /** A sync whose connection breaks after some downloads. */
+  const syncUntilCutOff = async (mode: "recent" | "repair", downloads: number) => {
+    server.downloadLimit = downloads;
+    const error = await sync(mode).then(
+      () => null,
+      (reason: unknown) => reason
+    );
+    expect(String(error)).toContain("Synthetic connection loss");
+    server.downloadLimit = Infinity;
+  };
+  return { accountId, folder, server, sync, syncUntilCutOff, countStored, checkForMail };
 }
 
 afterEach(() => __resetImapConnectionPoolForTests());
@@ -325,6 +352,65 @@ describe("a repair in several parts", () => {
       highestModSeq: server.highestModSeq,
       highestUid: total
     });
+  });
+});
+
+describe("a first sync that was cut off", () => {
+  test("leaves the rest of a repair as older mail", async () => {
+    const { server, sync, syncUntilCutOff, checkForMail, countStored } = await setUp();
+    const total = 400;
+    for (let uid = 1; uid <= total; uid += 1) server.deliver(uid, 400);
+    await syncUntilCutOff("repair", total - 1);
+    expect(await countStored()).toBeGreaterThan(0);
+
+    expect((await sync("new")).newMessages ?? []).toEqual([]);
+    expect(await checkForMail()).toMatchObject({ newUids: [], missesOlderMail: true });
+
+    expect(await countStored()).toBe(total);
+  });
+
+  test("is made up for by the next sync in new mode", async () => {
+    const { server, sync, syncUntilCutOff, countStored } = await setUp();
+    OLD_UIDS.forEach((uid) => server.deliver(uid, 2));
+    await syncUntilCutOff("recent", 1);
+    expect(await countStored()).toBe(0);
+    server.deliver(12, 0);
+
+    const { newMessages } = await sync("new");
+
+    expect(await countStored()).toBe(OLD_UIDS.length + 1);
+    expect(newMessages?.map(({ uid }) => uid)).toEqual([12]);
+  });
+});
+
+describe("a mailbox that the server has numbered anew", () => {
+  test("holds only older mail for a repair, also after it was watched", async () => {
+    const { accountId, folder, server, sync } = await setUp();
+    OLD_UIDS.forEach((uid) => server.deliver(uid, 60));
+    await sync("repair");
+    server.renumber([1, 2, 20, 30], 60);
+    await saveWatchedMailboxState({
+      accountId,
+      folderId: folder.id,
+      mailboxPath: server.path,
+      uidValidity: server.uidValidity.toString(),
+      highestModSeq: "800",
+      supportsQresync: true
+    });
+
+    expect((await sync("repair")).olderMailUpToUid).toBe(30);
+    expect((await getMailboxState(accountId, folder.id))?.uidValidity).toBe("2");
+  });
+
+  test("is still recognized after a sync in new mode", async () => {
+    const { accountId, folder, server, sync } = await setUp();
+    OLD_UIDS.forEach((uid) => server.deliver(uid, 60));
+    await sync("repair");
+    server.renumber([1, 2, 20, 30], 60);
+
+    await sync("new");
+
+    expect((await getMailboxState(accountId, folder.id))?.uidValidity).toBe("1");
   });
 });
 
