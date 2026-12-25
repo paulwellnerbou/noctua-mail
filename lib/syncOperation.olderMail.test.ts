@@ -355,6 +355,29 @@ describe("a repair in several parts", () => {
   });
 });
 
+describe("a repair that was cut off", () => {
+  test("leaves a folder incomplete that counted as complete before", async () => {
+    const { accountId, folder, server, sync, syncUntilCutOff, checkForMail, countStored } =
+      await setUp();
+    OLD_UIDS.forEach((uid) => server.deliver(uid, 400));
+    server.deliver(12, 2);
+    await sync("recent");
+    expect((await getMailboxState(accountId, folder.id))?.highestModSeq).toBe(server.highestModSeq);
+    server.deliver(13, 0);
+
+    server.downloadedUids.length = 0;
+    await syncUntilCutOff("repair", 1);
+
+    expect(await getMailboxState(accountId, folder.id)).toMatchObject({
+      highestModSeq: null,
+      highestUid: 12
+    });
+    expect(await checkForMail()).toMatchObject({ newUids: [13], missesOlderMail: true });
+    expect(await countStored()).toBe(OLD_UIDS.length + 2);
+    expect((await getMailboxState(accountId, folder.id))?.highestModSeq).toBe(server.highestModSeq);
+  });
+});
+
 describe("a first sync that was cut off", () => {
   test("leaves the rest of a repair as older mail", async () => {
     const { server, sync, syncUntilCutOff, checkForMail, countStored } = await setUp();

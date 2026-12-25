@@ -16,6 +16,7 @@ import {
   getThreadIdsByMessageIds,
   getTombstonedDraftMessageIds,
   saveFoldersForAccount,
+  markMailboxIncomplete,
   saveMailboxState,
   updateMailboxHighestUid,
   upsertMessages
@@ -489,9 +490,11 @@ export async function runSyncOperationBatched(
     };
 
     if (backfillUids.length > 0) {
-      // Each stored batch raises the highest known UID. If this part is cut
-      // off, the mail above it must not pass for new.
+      // If this part is cut off, the folder must not count as complete. In a
+      // never synced one, the rest must not pass for new mail either: each
+      // stored batch only raises the highest known UID to its own.
       if (knownUids.neverSynced) await persistRepairMailboxState(false);
+      else await markMailboxIncomplete(account.id, payload.folderId);
       const nestedResult = await runSyncOperationBatched(
         {
           ...payload,

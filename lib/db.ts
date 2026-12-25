@@ -175,6 +175,7 @@ export {
   getFolders,
   getMailboxState,
   saveFoldersForAccount,
+  markMailboxIncomplete,
   saveMailboxState,
   saveWatchedMailboxState,
   updateMailboxHighestUid

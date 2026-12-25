@@ -166,6 +166,16 @@ export async function saveWatchedMailboxState(state: Omit<MailboxState, "highest
   });
 }
 
+/** Marks a folder as not fully loaded. Without a stored state it already counts as that. */
+export async function markMailboxIncomplete(accountId: string, folderId: string) {
+  return withDbWriteRetry("markMailboxIncomplete", async () => {
+    const db = await getAccountDb(accountId);
+    db.prepare(
+      `UPDATE mailbox_state SET highestModSeq = NULL WHERE accountId = ? AND folderId = ?`
+    ).run(accountId, folderId);
+  });
+}
+
 /**
  * Lightweight update of just the highestUid column in mailbox_state.
  * Used to persist sync progress after each batch so a killed worker can resume.
