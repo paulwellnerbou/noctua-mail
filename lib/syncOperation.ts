@@ -767,6 +767,8 @@ export async function runSyncOperationBatched(
 
     // The highest known UID then says nothing about which mail is new.
     const isRenumbered = newModeKnownUids?.isRenumbered(batch.uidValidity) ?? false;
+    const isOlderMessage = ({ imapUid }: { imapUid?: number | null }) =>
+      isRenumbered || isOlderMail(payload, imapUid);
 
     // Collect reference IDs from this batch — only query DB for refs not already resolved
     const batchRefs = collectThreadReferenceIds(batchMessages);
@@ -922,7 +924,7 @@ export async function runSyncOperationBatched(
             imapUid: typeof message.imapUid === "number" ? message.imapUid : undefined,
             process: shouldAutoProcessCalendarInvite({
               syncMode,
-              isOlderMail: isRenumbered || isOlderMail(payload, message.imapUid),
+              isOlderMail: isOlderMessage(message),
               messageDateMs: message.dateValue
             }),
             importOrder: calendarInviteImportOrder++
@@ -937,7 +939,7 @@ export async function runSyncOperationBatched(
       if (syncMode === "new") {
         messagesToUpsert.forEach((message) => {
           if (typeof message.imapUid !== "number") return;
-          if (isOlderMail(payload, message.imapUid)) return;
+          if (isOlderMessage(message)) return;
           newNotificationMessages.push({
             folderId: message.folderId,
             uid: message.imapUid,

@@ -402,14 +402,16 @@ describe("a mailbox that the server has numbered anew", () => {
     expect((await getMailboxState(accountId, folder.id))?.uidValidity).toBe("2");
   });
 
-  test("is still recognized after a sync in new mode", async () => {
+  test("is still recognized after a sync in new mode, which reports no new mail", async () => {
     const { accountId, folder, server, sync } = await setUp();
     OLD_UIDS.forEach((uid) => server.deliver(uid, 60));
     await sync("repair");
     server.renumber([1, 2, 20, 30], 60);
 
-    await sync("new");
+    const { newMessages } = await sync("new");
 
+    expect(server.downloadedUids).toEqual([...OLD_UIDS, 20, 30]);
+    expect(newMessages).toEqual([]);
     expect((await getMailboxState(accountId, folder.id))?.uidValidity).toBe("1");
   });
 });
