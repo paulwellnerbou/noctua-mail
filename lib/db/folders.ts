@@ -135,6 +135,48 @@ export async function saveMailboxState(state: MailboxState) {
 }
 
 /**
+ * Records what opening a mailbox to watch it reveals. A sync in another process
+ * may write the same row meanwhile, so what only a sync can know stays as
+ * stored: `highestUid`, that a missing `highestModSeq` marks the folder as not
+ * fully loaded, and which `uidValidity` the stored UIDs belong to.
+ */
+export async function saveWatchedMailboxState(state: Omit<MailboxState, "highestUid">) {
+  return withDbWriteRetry("saveWatchedMailboxState", async () => {
+    const db = await getAccountDb(state.accountId);
+    db.prepare(
+      `INSERT INTO mailbox_state
+       (folderId, accountId, mailboxPath, uidValidity, highestModSeq, highestUid, supportsQresync)
+       VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?6)
+       ON CONFLICT(folderId) DO UPDATE SET
+         mailboxPath = ?3,
+         uidValidity = COALESCE(uidValidity, ?4),
+         highestModSeq = CASE
+           WHEN highestModSeq IS NULL OR uidValidity <> ?4 THEN highestModSeq
+           ELSE COALESCE(?5, highestModSeq)
+         END,
+         supportsQresync = ?6`
+    ).run(
+      state.folderId,
+      state.accountId,
+      state.mailboxPath,
+      state.uidValidity ?? null,
+      state.highestModSeq ?? null,
+      state.supportsQresync == null ? null : state.supportsQresync ? 1 : 0
+    );
+  });
+}
+
+/** Marks a folder as not fully loaded. Without a stored state it already counts as that. */
+export async function markMailboxIncomplete(accountId: string, folderId: string) {
+  return withDbWriteRetry("markMailboxIncomplete", async () => {
+    const db = await getAccountDb(accountId);
+    db.prepare(
+      `UPDATE mailbox_state SET highestModSeq = NULL WHERE accountId = ? AND folderId = ?`
+    ).run(accountId, folderId);
+  });
+}
+
+/**
  * Lightweight update of just the highestUid column in mailbox_state.
  * Used to persist sync progress after each batch so a killed worker can resume.
  * Only updates if the row already exists and the new UID is higher than the stored one.

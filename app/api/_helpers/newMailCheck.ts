@@ -53,10 +53,10 @@ export async function runNewMailCheck(
   }
 
   const decisions = await deps.planNewSyncFolders(account, folderIds, clientId);
-  const startJob = (d: NewSyncFolderDecision) =>
-    startSyncJob({ accountId, folderId: d.folderId, mode: d.mode }, clientId);
-  const foldersToSync = decisions.filter((d) => !d.skip && d.mode === "new");
-  const jobIds = foldersToSync.map((d) => startJob(d).id);
+  const startJob = (d: NewSyncFolderDecision, mode: "new" | "repair") =>
+    startSyncJob({ accountId, folderId: d.folderId, mode }, clientId);
+  const foldersToSync = decisions.filter((d) => !d.skip);
+  const jobIds = foldersToSync.map((d) => startJob(d, "new").id);
 
   const deadline = Date.now() + deps.timeoutMs;
   const pending = new Set(jobIds);
@@ -75,9 +75,9 @@ export async function runNewMailCheck(
 
   // Jobs beyond the queue limit would lose their folder.
   const olderMailJobs = decisions
-    .filter((d) => !d.skip && d.mode === "repair")
+    .filter((d) => d.missesOlderMail)
     .slice(0, Math.min(MAX_OLDER_MAIL_JOBS, countFreeSyncQueueSlots(accountId)))
-    .map(startJob);
+    .map((d) => startJob(d, "repair"));
 
   const completedJobs = jobIds.flatMap((jobId) => {
     const job = getSyncJob(jobId);

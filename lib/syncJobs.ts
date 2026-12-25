@@ -113,7 +113,8 @@ function normalizeSyncPayload(payload: SyncPayload): SyncPayload {
     fullSync: mode === "full",
     recategorizeFolder,
     backfillUids,
-    backfillAfterUid: mode === "repair" ? payload.backfillAfterUid : undefined
+    backfillAfterUid: mode === "repair" ? payload.backfillAfterUid : undefined,
+    olderMailUpToUid: mode === "repair" ? payload.olderMailUpToUid : undefined
   };
 }
 
@@ -128,6 +129,7 @@ function isSameSyncIntent(a: SyncPayload, b: SyncPayload) {
     left.mode === right.mode &&
     Boolean(left.recategorizeFolder) === Boolean(right.recategorizeFolder) &&
     left.backfillAfterUid === right.backfillAfterUid &&
+    left.olderMailUpToUid === right.olderMailUpToUid &&
     leftBackfill === rightBackfill
   );
 }
@@ -489,7 +491,8 @@ function spawnSyncWorker(job: SyncJob, clientId?: string) {
                 accountId: job.payload.accountId,
                 folderId: job.payload.folderId ?? `${job.payload.accountId}:INBOX`,
                 mode: "repair",
-                backfillAfterUid: job.result.continueAfterUid
+                backfillAfterUid: job.result.continueAfterUid,
+                olderMailUpToUid: job.result.olderMailUpToUid
               },
               clientId
             ).id;

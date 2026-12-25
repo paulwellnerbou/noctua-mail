@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  isOlderMail,
   diffLocalAndRemoteFolderUids,
   diffLocalAndRemoteWithFlags,
   filterMissingRemoteUidsForPendingMoves,
@@ -9,7 +10,9 @@ import {
   resolveOrphanedMessageFileRefs,
   shouldAutoProcessCalendarInvite,
   shouldAutoProcessCalendarInvitesForSyncMode,
-  sortCalendarInviteImportsForProcessing
+  sortCalendarInviteImportsForProcessing,
+  type SyncMode,
+  type SyncPayload
 } from "./syncOperation";
 
 describe("resolveOrphanedMessageFileRefs", () => {
@@ -244,17 +247,41 @@ describe("shouldAutoProcessCalendarInvitesForSyncMode", () => {
   });
 });
 
+describe("isOlderMail", () => {
+  test("tells missing mail from new mail that a repair loads along with it", () => {
+    const payload = { olderMailUpToUid: 12 };
+    expect([3, 12, 13].map((uid) => isOlderMail(payload, uid))).toEqual([true, true, false]);
+  });
+
+  test("covers no mail that the server announced as new", () => {
+    const announced: SyncPayload = { accountId: "acc", mode: "new", backfillUids: [13] };
+    expect(isOlderMail(announced, 13)).toBe(false);
+  });
+});
+
 describe("shouldAutoProcessCalendarInvite", () => {
   const now = Date.UTC(2030, 0, 31);
   const daysAgo = (days: number) => now - days * 24 * 60 * 60 * 1000;
 
-  test("leaves invites in older mail unprocessed", () => {
-    expect(shouldAutoProcessCalendarInvite("new", daysAgo(2), now)).toBe(true);
-    expect(shouldAutoProcessCalendarInvite("new", daysAgo(60), now)).toBe(false);
+  const decide = (syncMode: SyncMode, isOlderMail: boolean, ageInDays: number) =>
+    shouldAutoProcessCalendarInvite({
+      syncMode,
+      isOlderMail,
+      messageDateMs: daysAgo(ageInDays),
+      nowMs: now
+    });
+
+  test("leaves old invites unprocessed while older mail is loaded", () => {
+    expect(decide("new", true, 2)).toBe(true);
+    expect(decide("new", true, 60)).toBe(false);
+  });
+
+  test("processes an old invite that is new in the folder", () => {
+    expect(decide("new", false, 60)).toBe(true);
   });
 
   test("leaves recent invites unprocessed in modes without auto-processing", () => {
-    expect(shouldAutoProcessCalendarInvite("full", daysAgo(2), now)).toBe(false);
+    expect(decide("full", false, 2)).toBe(false);
   });
 });
 

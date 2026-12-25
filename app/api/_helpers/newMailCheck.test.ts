@@ -13,7 +13,10 @@ beforeEach(() => {
 
 afterEach(() => workers.drainAndRestore());
 
-function startCheck(counts: { newMail: number; olderMail: number }, timeoutMs = 10_000) {
+function startCheck(
+  counts: { newMail: number; olderMail: number; both?: number },
+  timeoutMs = 10_000
+) {
   accountSeq += 1;
   const accountId = `acc-new-mail-check-${accountSeq}`;
   const connection = {
@@ -31,17 +34,27 @@ function startCheck(counts: { newMail: number; olderMail: number }, timeoutMs = 
     imap: connection,
     smtp: connection
   };
-  const decide = (name: string, mode: NewSyncFolderDecision["mode"]): NewSyncFolderDecision => ({
+  const decide = (
+    name: string,
+    { hasNewMail, missesOlderMail }: { hasNewMail: boolean; missesOlderMail: boolean }
+  ): NewSyncFolderDecision => ({
     folderId: `${accountId}:${name}`,
     mailboxPath: name,
     uidNext: 10,
-    skip: false,
-    mode,
-    reason: mode === "new" ? "has-new-uids" : "missing-older-mail"
+    skip: !hasNewMail,
+    missesOlderMail,
+    reason: hasNewMail ? "has-new-uids" : "no-new-uids"
   });
   const decisions = [
-    ...Array.from({ length: counts.olderMail }, (_, i) => decide(`Older${i}`, "repair")),
-    ...Array.from({ length: counts.newMail }, (_, i) => decide(`New${i}`, "new"))
+    ...Array.from({ length: counts.olderMail }, (_, i) =>
+      decide(`Older${i}`, { hasNewMail: false, missesOlderMail: true })
+    ),
+    ...Array.from({ length: counts.newMail }, (_, i) =>
+      decide(`New${i}`, { hasNewMail: true, missesOlderMail: false })
+    ),
+    ...Array.from({ length: counts.both ?? 0 }, (_, i) =>
+      decide(`Both${i}`, { hasNewMail: true, missesOlderMail: true })
+    )
   ];
   return runNewMailCheck(account, accountId, undefined, {
     getFolders: async () =>
@@ -84,6 +97,17 @@ describe("runNewMailCheck", () => {
     expect(result.jobs.map((job) => job.status)).toEqual(["done", "done"]);
     expect(workers.spawned.map(({ payload }) => payload.mode)).toEqual(["new", "new", "repair"]);
     expect(workers.spawned[2].exited).toBe(false);
+  });
+
+  test("waits for the new mail of a folder that also misses older mail", async () => {
+    const check = startCheck({ newMail: 0, olderMail: 0, both: 1 });
+    await finishWorkers(1);
+
+    const result = await check;
+
+    expect(result).toMatchObject({ foldersWithNewMail: 1, foldersLoadingOlderMail: 1 });
+    expect(result.jobs.map((job) => job.status)).toEqual(["done"]);
+    expect(workers.spawned.map(({ payload }) => payload.mode)).toEqual(["new", "repair"]);
   });
 
   test("every job keeps its folder when many folders have new mail", async () => {

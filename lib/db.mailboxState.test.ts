@@ -3,7 +3,13 @@ import { describe, expect, test } from "bun:test";
 import type { Account, Folder, MailboxState } from "./data";
 import { dbModulePromise } from "./testDbHarness";
 
-const { getMailboxState, saveFoldersForAccount, saveMailboxState, upsertAccount } = await dbModulePromise;
+const {
+  getMailboxState,
+  saveFoldersForAccount,
+  saveMailboxState,
+  saveWatchedMailboxState,
+  upsertAccount
+} = await dbModulePromise;
 
 function uniqueAccountId(prefix: string) {
   return `${prefix}-${randomUUID()}`;
@@ -131,5 +137,54 @@ describe("saveMailboxState / getMailboxState", () => {
     const state = await getMailboxState(accountId, folder.id);
     expect(state?.supportsQresync).toBeNull();
     expect(state?.highestUid).toBeNull();
+  });
+});
+
+describe("saveWatchedMailboxState", () => {
+  async function watch(
+    stored: { highestModSeq: string | null; highestUid: number } | null,
+    uidValidity: string | null = "1"
+  ) {
+    const accountId = uniqueAccountId("acc-mbx-watched");
+    const folder = buildFolder(accountId, "INBOX");
+    await upsertAccount(buildAccount(accountId));
+    await saveFoldersForAccount(accountId, [folder]);
+    const state = { accountId, folderId: folder.id, mailboxPath: "INBOX", uidValidity: "1" };
+    if (stored) await saveMailboxState({ ...state, ...stored });
+    await saveWatchedMailboxState({
+      ...state,
+      uidValidity,
+      highestModSeq: "500",
+      supportsQresync: true
+    });
+    return getMailboxState(accountId, folder.id);
+  }
+
+  test("advances a stored highestModSeq and keeps the highest UID", async () => {
+    expect(await watch({ highestModSeq: "400", highestUid: 20 })).toMatchObject({
+      highestModSeq: "500",
+      highestUid: 20,
+      supportsQresync: true
+    });
+  });
+
+  test("leaves a folder that is not fully loaded marked as such", async () => {
+    expect(await watch({ highestModSeq: null, highestUid: 20 })).toMatchObject({
+      highestModSeq: null,
+      highestUid: 20
+    });
+    expect(await watch(null)).toMatchObject({ highestModSeq: null, highestUid: null });
+  });
+
+  test("does not hide that the server has numbered the mailbox anew", async () => {
+    const stored = { highestModSeq: "400", highestUid: 20 };
+    expect(await watch(stored, "2")).toMatchObject({ uidValidity: "1", ...stored });
+  });
+
+  test("keeps the uidValidity when the server names none", async () => {
+    expect(await watch({ highestModSeq: "400", highestUid: 20 }, null)).toMatchObject({
+      uidValidity: "1",
+      highestModSeq: "500"
+    });
   });
 });
